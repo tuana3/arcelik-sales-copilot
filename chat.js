@@ -1,6 +1,6 @@
 // Vercel serverless function: POST /api/chat
 // The Gemini API key lives ONLY here, in the GEMINI_API_KEY environment variable (Vercel settings) — never in the browser or in GitHub.
-const { runAgent } = require('../lib/agent');
+const { runAgent } = require('./_agent');
 
 const hits = new Map();                       // simple rate limit per IP (per server instance)
 const LIMIT = 30, WINDOW_MS = 10 * 60 * 1000;
