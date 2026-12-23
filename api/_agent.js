@@ -18,11 +18,20 @@ Rules:
 
 const MAX_ROUNDS = 6;
 
+const CALL_TIMEOUT_MS = 20000;      // one Gemini call
+const TOTAL_BUDGET_MS = 50000;     // whole answer (Vercel stops the function at 60 s)
+
 async function callGemini({ apiKey, model, contents, fetchImpl }) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-  const res = await fetchImpl(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-    body: JSON.stringify({ systemInstruction: { parts: [{ text: SYSTEM }] }, contents,
-      tools: [{ functionDeclarations: DECLARATIONS }], generationConfig: { temperature: 0.1 } }) });
+  const generationConfig = { temperature: 0.1 };
+  if (/2\.5-flash(?!-lite)/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };   // faster answers on 2.5 Flash
+  const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), CALL_TIMEOUT_MS);
+  let res;
+  try {
+    res = await fetchImpl(url, { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: SYSTEM }] }, contents, tools: [{ functionDeclarations: DECLARATIONS }], generationConfig }) });
+  } catch (e) { const err = new Error(e.name === 'AbortError' ? 'Gemini took too long to answer' : e.message); err.status = 504; throw err; }
+  finally { clearTimeout(timer); }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) { const e = new Error(body.error?.message || `Gemini error ${res.status}`); e.status = res.status; throw e; }
   return body;
@@ -32,14 +41,15 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const RETRYABLE = (e) => [429, 500, 503, 504].includes(e.status) || /overloaded|high demand|unavailable|try again/i.test(e.message || '');
 
 // Try the preferred model; on "busy" errors wait and retry once, then fall back to the next model in the list.
-async function callWithFallback({ apiKey, models, contents, fetchImpl, startAt }) {
+async function callWithFallback({ apiKey, models, contents, fetchImpl, startAt, deadline }) {
   let lastErr;
   for (let i = startAt; i < models.length; i++) {
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (Date.now() > deadline - CALL_TIMEOUT_MS / 2) { const e = new Error('Gemini is busy right now'); e.status = 503; throw lastErr || e; }
       try { return { body: await callGemini({ apiKey, model: models[i], contents, fetchImpl }), index: i }; }
       catch (e) {
         lastErr = e;
-        if (e.status === 404 || e.status === 400 && /model/i.test(e.message)) break;   // model name not available -> next model
+        if (e.status === 404 || e.status === 504 || e.status === 400 && /model/i.test(e.message)) break;   // model missing or too slow -> next model
         if (!RETRYABLE(e)) throw e;
         if (attempt === 0) await sleep(1500);
       }
@@ -50,9 +60,9 @@ async function callWithFallback({ apiKey, models, contents, fetchImpl, startAt }
 
 async function runAgent({ messages, apiKey, models, fetchImpl = fetch }) {
   const contents = messages.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(m.text).slice(0, 2000) }] }));
-  const trace = []; let modelIndex = 0;
+  const trace = []; let modelIndex = 0; const deadline = Date.now() + TOTAL_BUDGET_MS;
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    const { body, index } = await callWithFallback({ apiKey, models, contents, fetchImpl, startAt: modelIndex });
+    const { body, index } = await callWithFallback({ apiKey, models, contents, fetchImpl, startAt: modelIndex, deadline });
     modelIndex = index; const usedModel = models[index];
     const cand = body.candidates?.[0]; const parts = cand?.content?.parts || [];
     const calls = parts.filter(p => p.functionCall);
