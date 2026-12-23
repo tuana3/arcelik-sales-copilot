@@ -28,15 +28,32 @@ async function callGemini({ apiKey, model, contents, fetchImpl }) {
   return body;
 }
 
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const RETRYABLE = (e) => [429, 500, 503, 504].includes(e.status) || /overloaded|high demand|unavailable|try again/i.test(e.message || '');
+
+// Try the preferred model; on "busy" errors wait and retry once, then fall back to the next model in the list.
+async function callWithFallback({ apiKey, models, contents, fetchImpl, startAt }) {
+  let lastErr;
+  for (let i = startAt; i < models.length; i++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try { return { body: await callGemini({ apiKey, model: models[i], contents, fetchImpl }), index: i }; }
+      catch (e) {
+        lastErr = e;
+        if (e.status === 404 || e.status === 400 && /model/i.test(e.message)) break;   // model name not available -> next model
+        if (!RETRYABLE(e)) throw e;
+        if (attempt === 0) await sleep(1500);
+      }
+    }
+  }
+  throw lastErr;
+}
+
 async function runAgent({ messages, apiKey, models, fetchImpl = fetch }) {
   const contents = messages.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(m.text).slice(0, 2000) }] }));
-  const trace = []; let usedModel = null;
+  const trace = []; let modelIndex = 0;
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    let body;
-    for (const m of (usedModel ? [usedModel] : models)) {          // try models in order until one exists
-      try { body = await callGemini({ apiKey, model: m, contents, fetchImpl }); usedModel = m; break; }
-      catch (e) { if (e.status === 404 && m !== models[models.length - 1]) continue; throw e; }
-    }
+    const { body, index } = await callWithFallback({ apiKey, models, contents, fetchImpl, startAt: modelIndex });
+    modelIndex = index; const usedModel = models[index];
     const cand = body.candidates?.[0]; const parts = cand?.content?.parts || [];
     const calls = parts.filter(p => p.functionCall);
     if (!calls.length) {
@@ -52,6 +69,6 @@ async function runAgent({ messages, apiKey, models, fetchImpl = fetch }) {
     });
     contents.push({ role: 'user', parts: responses });
   }
-  return { answer: 'I needed too many steps for this question. Please ask it in a simpler way.', trace, model: usedModel };
+  return { answer: 'I needed too many steps for this question. Please ask it in a simpler way.', trace, model: models[modelIndex] };
 }
 module.exports = { runAgent, SYSTEM };

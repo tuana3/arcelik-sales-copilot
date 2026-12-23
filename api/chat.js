@@ -16,12 +16,12 @@ module.exports = async (req, res) => {
   const messages = Array.isArray(body.messages) ? body.messages.slice(-12) : [];
   if (!messages.length || messages[messages.length - 1].role !== 'user') return res.status(400).json({ error: 'No question' });
   if (String(messages[messages.length - 1].text).length > 1500) return res.status(400).json({ error: 'Question is too long' });
-  const models = (process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL] : []).concat(['gemini-flash-latest', 'gemini-2.5-flash']);
+  const models = (process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL] : []).concat(['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite']);
   try {
     const out = await runAgent({ messages, apiKey: process.env.GEMINI_API_KEY, models });
     return res.status(200).json(out);
   } catch (e) {
     const code = e.status === 429 ? 429 : 502;
-    return res.status(code).json({ error: code === 429 ? 'The free Gemini quota is used up for now — please try again in a minute.' : 'AI service error: ' + e.message });
+    return res.status(code).json({ error: code === 429 ? 'The free Gemini quota is used up for now — please try again in a minute.' : 'The AI service is busy right now (Google side). Please try again in a few seconds. Details: ' + e.message });
   }
 };
