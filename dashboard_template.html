@@ -1,0 +1,1252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arçelik Dealer Sales Copilot</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>/*__DATA__*/</script>
+<script>
+/* Rebuild row objects from the compact data written by the Python notebook */
+(function () {
+  const R = window.ARCELIK_RAW; if (!R) return;
+  const S = R.salesC, pad = (n, w) => String(n).padStart(w, '0');
+  const prod = Object.fromEntries(R.products.map(p => [p.product_id, p]));
+  const cons = Object.fromEntries(R.consultants.map(c => [c.consultant_id, c]));
+  const sales = new Array(S.n);
+  for (let i = 0; i < S.n; i++) {
+    const c = cons[S.cons[S.c[i]]], p = prod[S.prods[S.p[i]]];
+    sales[i] = { line_id: 'L' + pad(S.ln[i], 6), transaction_id: 'T' + pad(S.tx[i], 6), date: S.dates[S.d[i]], city: c.city,
+      store_id: c.store_id, store_name: c.store_name, consultant_id: c.consultant_id, consultant_name: c.consultant_name,
+      product_id: p.product_id, model: p.model, category: p.category, quantity: S.q[i], unit_price_tl: S.u[i], discount_pct: S.disc[i],
+      net_amount_tl: S.net[i], bundle_id: S.b[i] ? 'B' + pad(S.b[i], 5) : '', bundle_type: S.btypes[S.bt[i]] };
+  }
+  const cols = (rows) => rows.length ? Object.keys(rows[0]) : [];
+  window.ARCELIK_DATA = {
+    meta: Object.assign({}, R.meta, { columns: {
+      sales: ['line_id','transaction_id','date','city','store_id','store_name','consultant_id','consultant_name','product_id','model','category','quantity','unit_price_tl','discount_pct','net_amount_tl','bundle_id','bundle_type'],
+      products: cols(R.products), targets: cols(R.targets), competitors: cols(R.competitors), consultants: cols(R.consultants),
+      stores: cols(R.stores), predictions: cols(R.ml.preds), store_segments: cols(R.seg.stores) } }),
+    stores: R.stores, consultants: R.consultants, products: R.products, competitors: R.competitors, targets: R.targets, sales,
+    predictions: R.ml.preds, store_segments: R.seg.stores, ml: R.ml, seg: R.seg
+  };
+})();
+</script>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f4f4f1; --surface: #fcfcfb; --surface-2: #f0efec;
+    --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+    --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,.10);
+    --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a;
+    --good: #0ca30c; --good-text: #006300; --warn: #fab219; --warn-text: #8a5a00; --crit: #d03b3b;
+    --header: #1c1c1b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { max-width: 1440px; margin: 0 auto; padding-inline: 20px; }
+  header.top { background: var(--header); color: #fff; }
+  header.top .wrap { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; padding-block: 14px 0; }
+  .brand .title { font-size: 18px; font-weight: 650; letter-spacing: -.01em; }
+  .brand .sub { font-size: 12px; color: #c3c2b7; padding-bottom: 12px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 2px; }
+  .tabs button { background: transparent; color: #c3c2b7; border: 0; padding: 10px 14px 12px; font: inherit; font-weight: 550; cursor: pointer; border-bottom: 3px solid transparent; }
+  .tabs button:hover { color: #fff; }
+  .tabs button.active { color: #fff; border-bottom-color: var(--s1); }
+  .filterbar { position: sticky; top: 0; z-index: 30; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .filterbar .wrap { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; padding-block: 10px; }
+  .filterbar label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  select, input[type=search] { font: inherit; font-size: 13px; color: var(--ink); background: #fff; border: 1px solid var(--axis); border-radius: 6px; padding: 6px 8px; min-width: 150px; max-width: 100%; }
+  select:focus, input:focus, button:focus-visible { outline: 2px solid var(--s1); outline-offset: 1px; }
+  .btn { font: inherit; font-size: 13px; font-weight: 550; border: 1px solid var(--axis); background: #fff; color: var(--ink); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  .btn:hover { background: var(--surface-2); }
+  .btn.primary { background: var(--s1); border-color: var(--s1); color: #fff; }
+  .btn.primary:hover { background: #256abf; }
+  .scope { margin-left: auto; font-size: 12px; color: var(--ink-2); align-self: center; }
+  main { padding-block: 18px 40px; }
+  .page[hidden] { display: none !important; }
+  .howto { margin: 0 0 16px; padding: 10px 14px; background: #eaf2fc; border-left: 3px solid var(--s1); border-radius: 6px; color: var(--ink-2); font-size: 13px; }
+  .howto b { color: var(--ink); }
+  .grid { display: grid; gap: 16px; margin-bottom: 16px; }
+  .g-2-1 { grid-template-columns: minmax(0,2fr) minmax(0,1fr); }
+  .g-1-1 { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+  @media (max-width: 1000px) { .g-2-1, .g-1-1 { grid-template-columns: minmax(0,1fr); } }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  .card-h { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .card h3 { margin: 0; font-size: 14px; font-weight: 650; }
+  .card .note { font-size: 12px; color: var(--muted); margin: -2px 0 6px; min-height: 0; }
+  .chart { position: relative; width: 100%; }
+  .h280 { height: 280px; } .h300 { height: 300px; } .h340 { height: 340px; }
+  .seg { display: inline-flex; border: 1px solid var(--axis); border-radius: 6px; overflow: hidden; }
+  .seg button { font: inherit; font-size: 12px; border: 0; background: #fff; padding: 4px 10px; cursor: pointer; color: var(--ink-2); }
+  .seg button + button { border-left: 1px solid var(--axis); }
+  .seg button.active { background: var(--ink); color: #fff; }
+  /* KPI cards */
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .kpi { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px 12px 16px; overflow: visible; }
+  .kpi::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--axis); }
+  .kpi.st-red::before { background: var(--crit); } .kpi.st-amber::before { background: var(--warn); } .kpi.st-green::before { background: var(--good); }
+  .kpi-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+  .kpi-v { font-size: 26px; font-weight: 650; letter-spacing: -.02em; margin: 4px 0 2px; }
+  .kpi-s { font-size: 12px; color: var(--ink-2); }
+  .kpi-tag { margin-top: 6px; font-size: 11px; color: var(--muted); }
+  .info { position: relative; display: inline-grid; place-items: center; flex: none; width: 17px; height: 17px; border-radius: 50%; border: 1px solid var(--axis); font: italic 600 11px/1 Georgia, serif; color: var(--ink-2); cursor: help; background: #fff; }
+  .info:hover::after, .info:focus::after { content: attr(data-tip); position: absolute; right: -6px; top: 23px; width: 260px; background: var(--header); color: #fff; font: 400 12px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 10px 12px; border-radius: 8px; z-index: 50; white-space: normal; text-align: left; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+  /* chips */
+  .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+  .chip .ic { font-size: 10px; }
+  .chip.red { background: #fbe9e9; color: #a32626; } .chip.red .ic { color: var(--crit); }
+  .chip.amber { background: #fff4d9; color: var(--warn-text); } .chip.amber .ic { color: #d18f00; }
+  .chip.green { background: #e5f5e5; color: var(--good-text); } .chip.green .ic { color: var(--good); }
+  .chip.na { background: var(--surface-2); color: var(--ink-2); }
+  .chip.warn { background: #fff4d9; color: var(--warn-text); }
+  .legend-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+  /* tables */
+  .tbl-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th { font-size: 11px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; background: var(--surface); position: sticky; top: 0; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  th.sortable { cursor: pointer; user-select: none; }
+  th.sortable:hover { color: var(--ink); }
+  th .arr { font-size: 10px; margin-left: 3px; color: var(--s1); }
+  tr.clickable { cursor: pointer; }
+  tr.clickable:hover td { background: #f3f7fd; }
+  tr.selected td { background: #e3eefb !important; }
+  .empty { color: var(--muted); font-size: 13px; padding: 16px 4px; }
+  .attn-item { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 2px 10px; padding: 9px 2px; border-bottom: 1px solid var(--grid); }
+  .attn-item .n { font-weight: 600; } .attn-item .m { font-size: 12px; color: var(--ink-2); }
+  .attn-item .r { text-align: right; }
+  /* bundles */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 12px; }
+  .tile { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: #fff; }
+  .tile .l { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+  .tile .v { font-size: 20px; font-weight: 650; margin: 2px 0; }
+  .tile .s { font-size: 12px; color: var(--ink-2); }
+  .alert { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 8px; background: #fff4d9; color: #5c3d00; border: 1px solid #f3d27e; font-size: 13px; margin-bottom: 10px; }
+  .alert.ok { background: #e5f5e5; border-color: #a8dca8; color: #0d4a0d; }
+  .alert .ic { font-weight: 700; }
+  /* rival */
+  .rival-head { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .gap-big { font-size: 30px; font-weight: 650; letter-spacing: -.02em; }
+  .better { color: var(--good-text); font-weight: 600; } .worse { color: #a32626; font-weight: 600; } .same { color: var(--muted); }
+  /* detail */
+  .detail-layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 1000px) { .detail-layout { grid-template-columns: minmax(0,1fr); } }
+  .detail-table { max-height: 640px; overflow: auto; border: 1px solid var(--grid); border-radius: 8px; }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; position: sticky; top: 76px; }
+  .panel h4 { margin: 14px 0 6px; font-size: 13px; }
+  .mini-kpis { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; margin: 10px 0; }
+  .mini-kpis div { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
+  .mini-kpis .l { font-size: 11px; color: var(--muted); } .mini-kpis .v { font-weight: 650; font-size: 15px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+  /* data */
+  .data-card { margin-bottom: 16px; }
+  .data-card .preview { max-height: 300px; overflow: auto; border: 1px solid var(--grid); border-radius: 8px; }
+  .muted { color: var(--muted); }
+  .fatal { margin: 30px auto; max-width: 640px; background: #fbe9e9; border: 1px solid #e9a8a8; padding: 16px; border-radius: 8px; }
+  .seg-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .seg-card { background: var(--surface); border: 1px solid var(--border); border-top: 4px solid var(--axis); border-radius: 10px; padding: 12px 14px; }
+  .seg-card h3 { margin: 0 0 2px; font-size: 15px; } .seg-card .big { font-size: 22px; font-weight: 650; margin: 6px 0 0; }
+  .seg-card .row { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); padding: 3px 0; border-bottom: 1px dashed var(--grid); }
+  .seg-card .act { margin-top: 8px; font-size: 12.5px; background: #eaf2fc; border-radius: 6px; padding: 8px 10px; color: var(--ink); }
+  .method { font-size: 13px; color: var(--ink-2); } .method li { margin: 3px 0; }
+  .win { background: #e5f5e5 !important; font-weight: 650; }
+  footer { font-size: 12px; color: var(--muted); padding-bottom: 30px; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <div class="brand">
+      <div class="title">Arçelik Dealer Sales Copilot</div>
+      <div class="sub" id="subTitle">ECON 449 · Use case 05 · Dummy data</div>
+    </div>
+    <nav class="tabs" role="tablist" id="tabs">
+      <button data-page="today" class="active">Today &amp; This Month</button>
+      <button data-page="best">Best Sellers &amp; Bundles</button>
+      <button data-page="rival">Rival Comparison</button>
+      <button data-page="detail">Detail</button>
+      <button data-page="segments">Store Segments</button>
+      <button data-page="model">Model</button>
+      <button data-page="data">Data</button>
+    </nav>
+  </div>
+</header>
+
+<div class="filterbar" id="filterBar">
+  <div class="wrap">
+    <label>City <select id="fCity"></select></label>
+    <label>Store <select id="fStore"></select></label>
+    <label>Consultant <select id="fCons"></select></label>
+    <label>Category <select id="fCat"></select></label>
+    <label>Month <select id="fMonth"></select></label>
+    <button class="btn" id="fReset" type="button">Reset filters</button>
+    <span class="scope" id="scopeText"></span>
+  </div>
+</div>
+
+<main class="wrap">
+
+  <!-- ============ PAGE 1 ============ -->
+  <section class="page" id="page-today">
+    <p class="howto"><b>How to read this:</b> cards and charts show the selected month for the consultants in your filter scope against their targets (red = below 80%, amber = 80–100%, green = 100%+); from mid-month the <b>early-warning model</b> adds a risk score next to the phase-1 rule — ⚑ marks consultants the model expects to finish below 80%.</p>
+    <div class="kpis" id="kpis"></div>
+    <div class="grid g-2-1">
+      <div class="card">
+        <div class="card-h"><h3 id="trendTitle">Sales trend vs target</h3>
+          <div class="seg" id="trendMode"><button data-v="daily" class="active">Daily</button><button data-v="cum">Cumulative</button><button data-v="monthly">Monthly</button></div></div>
+        <div class="note" id="trendNote"></div>
+        <div class="chart h300"><canvas id="cTrend"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>Sales breakdown</h3>
+          <div class="seg" id="breakMode"><button data-v="category" class="active">Category</button><button data-v="store">Store</button></div></div>
+        <div class="note" id="breakNote"></div>
+        <div class="chart h300"><canvas id="cBreak"></canvas></div>
+      </div>
+    </div>
+    <div class="grid g-1-1">
+      <div class="card">
+        <div class="card-h"><h3>Consultant ranking — target achievement</h3></div>
+        <div class="legend-row" id="rankLegend"></div>
+        <div class="chart" id="rankWrap"><canvas id="cRank"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>Needs attention — rule vs early-warning model</h3><span id="attnBadge"></span></div>
+        <div class="note" id="attnNote"></div>
+        <div id="attnList"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ PAGE 2 ============ -->
+  <section class="page" id="page-best" hidden>
+    <p class="howto"><b>How to read this:</b> the left chart ranks Arçelik models by sales in the chosen period, the right panel shows how often customers buy bundles and which combinations are most common, and the warning list shows models with no sale in the last 14 days.</p>
+    <div class="toolbar">
+      <span class="muted">Period</span>
+      <div class="seg" id="bestPeriod"><button data-v="month" class="active">Selected month</button><button data-v="all">Full period</button></div>
+      <span class="muted">Measure</span>
+      <div class="seg" id="bestMeasure"><button data-v="rev" class="active">Revenue</button><button data-v="units">Units</button></div>
+    </div>
+    <div class="grid g-1-1">
+      <div class="card">
+        <div class="card-h"><h3 id="topTitle">Top 10 models</h3></div>
+        <div class="chart h340"><canvas id="cTop"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>Bundles</h3></div>
+        <div class="tiles" id="bundleTiles"></div>
+        <h3 style="font-size:13px;margin:4px 0 6px">Most common bundle combinations</h3>
+        <div class="tbl-wrap" id="comboTable"></div>
+      </div>
+    </div>
+    <div class="grid g-1-1">
+      <div class="card">
+        <div class="card-h"><h3>Bundle rate trend (share of transactions)</h3></div>
+        <div class="chart h280"><canvas id="cBundleTrend"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>Not sold in the last <span class="nsd"></span> days</h3><span id="noSaleBadge"></span></div>
+        <div class="note" id="noSaleNote"></div>
+        <div id="noSaleList"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ PAGE 3 ============ -->
+  <section class="page" id="page-rival" hidden>
+    <p class="howto"><b>How to read this:</b> pick an Arçelik model to see its specs and price side by side with its closest rival; a positive price gap means Arçelik is more expensive, and gaps of +10% or more are flagged.</p>
+    <div class="toolbar">
+      <label class="muted" for="rivalSel">Arçelik model</label>
+      <select id="rivalSel" style="min-width:300px"></select>
+    </div>
+    <div class="grid g-1-1">
+      <div class="card" id="rivalCard"></div>
+      <div class="card">
+        <div class="card-h"><h3>Price gap vs rival — all models</h3><span class="muted" style="font-size:12px">Click a bar to select</span></div>
+        <div class="note">(Arçelik price − rival price) ÷ rival price. Red bars are at or above the +10% warning line.</div>
+        <div class="chart" id="gapWrap"><canvas id="cGap"></canvas></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ PAGE 4 ============ -->
+  <section class="page" id="page-detail" hidden>
+    <p class="howto"><b>How to read this:</b> one row per consultant or model for the selected month and filters; click a column header to sort, type to search, and click a row to open its monthly trend and top items on the right.</p>
+    <div class="card">
+      <div class="toolbar">
+        <div class="seg" id="detailMode"><button data-v="cons" class="active">Consultants</button><button data-v="model">Models</button></div>
+        <input type="search" id="detailSearch" placeholder="Search name, store, model…" aria-label="Search table">
+        <span class="muted" id="detailCount" style="font-size:12px"></span>
+      </div>
+      <div class="detail-layout">
+        <div class="detail-table" id="detailTable"></div>
+        <aside class="panel" id="detailPanel"><div class="empty">Select a row to see its details.</div></aside>
+      </div>
+    </div>
+  </section>
+
+
+  <!-- ============ PAGE: SEGMENTS ============ -->
+  <section class="page" id="page-segments" hidden>
+    <p class="howto"><b>How to read this:</b> stores are grouped by what they sell (category mix, premium share, bundle take-up) and how fast they sell (transactions per consultant-day, average basket) over the last 12 months; each segment card shows its size, its value and the one bundle to push.</p>
+    <div class="seg-cards" id="segCards"></div>
+    <div class="grid g-1-1">
+      <div class="card"><div class="card-h"><h3>Stores by pace and basket</h3></div>
+        <div class="note">Each dot is a store, coloured by segment. Up = more transactions per consultant-day; right = bigger basket.</div>
+        <div class="chart h340"><canvas id="cSegScatter"></canvas></div></div>
+      <div class="card"><div class="card-h"><h3>Sales mix by segment</h3></div>
+        <div class="note">Share of net sales by category (last 12 months).</div>
+        <div class="chart h340"><canvas id="cSegMix"></canvas></div></div>
+    </div>
+    <div class="grid g-1-1">
+      <div class="card"><div class="card-h"><h3>Choosing the number of segments</h3></div>
+        <div class="note" id="kNote"></div>
+        <div class="grid g-1-1" style="margin:0"><div class="chart h280"><canvas id="cElbow"></canvas></div><div class="chart h280"><canvas id="cSil"></canvas></div></div></div>
+      <div class="card"><div class="card-h"><h3>Stores and their segment</h3></div>
+        <div class="tbl-wrap" id="segTable"></div></div>
+    </div>
+  </section>
+
+  <!-- ============ PAGE: MODEL ============ -->
+  <section class="page" id="page-model" hidden>
+    <p class="howto"><b>How to read this:</b> on day 15 the model estimates the risk that a consultant finishes the month below 80% of target; the table compares it with simple baselines on <b>held-out test months it never saw</b> — fewer missed weak months at a lower total cost is better.</p>
+    <div class="card" style="margin-bottom:16px"><div class="card-h"><h3>Test result vs baselines</h3><span class="muted" id="testInfo" style="font-size:12px"></span></div>
+      <div class="tbl-wrap" id="resTable"></div></div>
+    <div class="grid g-1-1">
+      <div class="card"><div class="card-h"><h3>Caught, missed and false alarms (test months)</h3></div>
+        <div class="chart h280"><canvas id="cRes"></canvas></div></div>
+      <div class="card"><div class="card-h"><h3>Threshold from the cost of acting vs not acting</h3></div>
+        <div class="note" id="curveNote"></div>
+        <div class="chart h280"><canvas id="cCurve"></canvas></div></div>
+    </div>
+    <div class="grid g-1-1">
+      <div class="card"><div class="card-h"><h3>Main drivers</h3></div>
+        <div class="note" id="drvNote"></div>
+        <div class="chart" id="drvWrap"><canvas id="cDrv"></canvas></div></div>
+      <div class="card"><div class="card-h"><h3>How it was built</h3></div><div class="method" id="method"></div>
+        <h3 style="font-size:13px;margin:14px 0 6px">Results by test month</h3><div class="tbl-wrap" id="byMonth"></div></div>
+    </div>
+    <div class="card"><div class="card-h"><h3>Where the model gets it wrong (and where it beats the rule)</h3><div class="seg" id="errMode"><button data-v="fn" class="active">Missed</button><button data-v="fp">False alarms</button><button data-v="win">Caught by model only</button></div></div>
+      <div class="note" id="errNote"></div><div class="tbl-wrap" id="errTable"></div></div>
+  </section>
+
+  <!-- ============ PAGE 5 ============ -->
+  <section class="page" id="page-data" hidden>
+    <p class="howto"><b>How to read this:</b> these are the full generated tables behind the dashboard (filters do not apply here); each preview shows the first 15 rows and the button downloads the complete table as a CSV file.</p>
+    <div id="dataCards"></div>
+  </section>
+
+  <footer id="footer"></footer>
+</main>
+
+<script>
+/* =====================================================================
+   FLAG THRESHOLDS — edit here
+   ===================================================================== */
+const THRESHOLDS = {
+  TARGET_RED_BELOW: 0.80,   // consultant achievement < 80% of (pro-rated) monthly target → red
+  TARGET_GREEN_FROM: 1.00,  // ≥ 100% → green; between the two → amber
+  RIVAL_PRICE_WARN: 0.10,   // Arçelik price ≥ 10% above rival price → warning
+  NO_SALE_DAYS: 14          // model with no sale in the last 14 days → warning
+};
+
+/* ---------- Colours (validated reference palette) ---------- */
+const C = {
+  s1: '#2a78d6', s2: '#eb6834', s3: '#1baf7a',
+  good: '#0ca30c', warn: '#fab219', crit: '#d03b3b',
+  ink: '#0b0b0b', ink2: '#52514e', muted: '#898781', grid: '#e1e0d9', axis: '#c3c2b7'
+};
+
+/* ---------- Guard ---------- */
+const D = window.ARCELIK_DATA;
+if (!D) {
+  document.querySelector('main').innerHTML = '<div class="fatal"><b>data.js could not be loaded.</b> Keep index.html and data.js in the same folder.</div>';
+  throw new Error('No data');
+}
+const HAS_CHART = typeof window.Chart !== 'undefined';
+
+/* ---------- Helpers ---------- */
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nf0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+const tl = (v) => '₺' + nf0.format(Math.round(v || 0));
+const tlc = (v) => { const a = Math.abs(v); if (a >= 1e6) return '₺' + (v / 1e6).toFixed(a >= 1e7 ? 1 : 2) + 'M'; if (a >= 1e3) return '₺' + Math.round(v / 1e3) + 'K'; return '₺' + nf0.format(v); };
+const pct = (v, d = 0) => (v == null || !isFinite(v)) ? '–' : (v * 100).toFixed(d) + '%';
+const spct = (v, d = 1) => (v == null || !isFinite(v)) ? '–' : (v > 0 ? '+' : '') + (v * 100).toFixed(d) + '%';
+const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const mLabel = (m) => MN[+m.slice(5, 7) - 1] + ' ' + m.slice(0, 4);
+const mShort = (m) => MN[+m.slice(5, 7) - 1] + " '" + m.slice(2, 4);
+const dLabel = (d) => +d.slice(8, 10) + ' ' + MN[+d.slice(5, 7) - 1] + ' ' + d.slice(0, 4);
+const addDays = (iso, n) => new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) + n * 864e5).toISOString().slice(0, 10);
+const daysBetween = (a, b) => Math.round((Date.UTC(+b.slice(0, 4), +b.slice(5, 7) - 1, +b.slice(8, 10)) - Date.UTC(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10))) / 864e5);
+const dim = (m) => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)).getUTCDate();
+
+const TODAY = D.meta.today, TODAY_MONTH = TODAY.slice(0, 7), MONTHS = D.meta.months, CATS = D.meta.categories;
+const elapsed = (m) => m === TODAY_MONTH ? +TODAY.slice(8, 10) : dim(m);
+const NO_SALE_FROM = addDays(TODAY, -(THRESHOLDS.NO_SALE_DAYS - 1));   // window = last N days incl. today
+
+D.sales.forEach(s => { s._m = s.date.slice(0, 7); });
+const prodById = Object.fromEntries(D.products.map(p => [p.product_id, p]));
+const rivalOf = Object.fromEntries(D.competitors.map(c => [c.arcelik_product_id, c]));
+const consById = Object.fromEntries(D.consultants.map(c => [c.consultant_id, c]));
+const targetMap = new Map(D.targets.map(t => [t.month + '|' + t.consultant_id, t.revenue_target_tl]));
+const revCM = new Map();     // all-category revenue per month|consultant
+D.sales.forEach(s => { const k = s._m + '|' + s.consultant_id; revCM.set(k, (revCM.get(k) || 0) + s.net_amount_tl); });
+const priceGap = (pid) => { const p = prodById[pid], r = rivalOf[pid]; return (p.list_price_tl - r.price_tl) / r.price_tl; };
+
+function status(a) {
+  if (a == null || !isFinite(a)) return 'na';
+  return a < THRESHOLDS.TARGET_RED_BELOW ? 'red' : a < THRESHOLDS.TARGET_GREEN_FROM ? 'amber' : 'green';
+}
+const STATUS = {
+  red:   { icon: '▼', label: `Below ${THRESHOLDS.TARGET_RED_BELOW * 100}%`, color: C.crit },
+  amber: { icon: '■', label: `${THRESHOLDS.TARGET_RED_BELOW * 100}–${THRESHOLDS.TARGET_GREEN_FROM * 100}%`, color: C.warn },
+  green: { icon: '▲', label: `${THRESHOLDS.TARGET_GREEN_FROM * 100}%+`, color: C.good },
+  na:    { icon: '–', label: 'No target', color: C.axis }
+};
+const chip = (st, text) => `<span class="chip ${st}"><span class="ic">${STATUS[st].icon}</span>${esc(text || STATUS[st].label)}</span>`;
+const warnChip = (text) => `<span class="chip warn"><span class="ic">⚠</span>${esc(text)}</span>`;
+
+/* ---------- Phase 2: model outputs ---------- */
+const ML = D.ml, SEGD = D.seg;
+const PRED = new Map(D.predictions.map(p => [p.month + '|' + p.consultant_id, p]));
+const predMonths = new Set(D.predictions.map(p => p.month));
+const HIGH_RISK = 0.5;
+const activeIn = (c, m) => targetMap.has(m + '|' + c.consultant_id);
+function riskChip(p) {
+  if (!p) return '<span class="chip na">–</span>';
+  const r = p.risk;
+  if (r >= HIGH_RISK) return `<span class="chip red"><span class="ic">⚑</span>High risk ${pct(r)}</span>`;
+  if (r >= ML.threshold) return `<span class="chip amber"><span class="ic">⚑</span>Watch ${pct(r)}</span>`;
+  return `<span class="chip green"><span class="ic">✓</span>Low ${pct(r)}</span>`;
+}
+const SEGCOL = ['#2a78d6', '#eb6834', '#1baf7a', '#8a5cd1', '#fab219', '#5ab0c9'];
+const segOfStore = Object.fromEntries(D.stores.map(s => [s.store_id, s.segment]));
+
+/* consultant achievement in a month: revenue (all categories) ÷ pro-rated target */
+function consAch(cid, m) {
+  const rev = revCM.get(m + '|' + cid) || 0;
+  const fullT = targetMap.get(m + '|' + cid) || 0;
+  const proT = fullT * elapsed(m) / dim(m);
+  return { rev, fullT, proT, ach: proT > 0 ? rev / proT : null };
+}
+
+/* ---------- Filters ---------- */
+const F = { city: 'all', store: 'all', consultant: 'all', category: 'all', month: TODAY_MONTH };
+const inScope = (r) => (F.city === 'all' || r.city === F.city) && (F.store === 'all' || r.store_id === F.store) && (F.consultant === 'all' || r.consultant_id === F.consultant);
+const scopeConsultants = () => D.consultants.filter(inScope);
+function salesWhere(o = {}) {
+  const useCat = o.useCategory !== false;
+  return D.sales.filter(s => inScope(s)
+    && (!useCat || F.category === 'all' || s.category === F.category)
+    && (!o.month || s._m === o.month)
+    && (!o.from || s.date >= o.from)
+    && (!o.to || s.date <= o.to));
+}
+function summarize(rows) {
+  let rev = 0, units = 0, gross = 0; const tx = new Set(), btx = new Set(), wd = new Set(), ks = new Set();
+  for (const s of rows) {
+    rev += s.net_amount_tl; units += s.quantity; gross += s.unit_price_tl * s.quantity; tx.add(s.transaction_id);
+    if (s.bundle_id) { btx.add(s.transaction_id); (s.bundle_type === 'Washer + Dryer' ? wd : ks).add(s.transaction_id); }
+  }
+  return { rev, units, gross, tx: tx.size, btx: btx.size, wd: wd.size, ks: ks.size,
+    basket: tx.size ? rev / tx.size : 0, bundleRate: tx.size ? btx.size / tx.size : null };
+}
+function groupBy(rows, keyFn) { const m = new Map(); for (const r of rows) { const k = keyFn(r); if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return m; }
+
+function fillSelect(id, opts, val) {
+  $('#' + id).innerHTML = opts.map(([v, l]) => `<option value="${esc(v)}"${v === val ? ' selected' : ''}>${esc(l)}</option>`).join('');
+}
+function buildFilters() {
+  const cities = [...new Set(D.stores.map(s => s.city))];
+  fillSelect('fCity', [['all', 'All cities'], ...cities.map(c => [c, c])], F.city);
+  const stores = D.stores.filter(s => F.city === 'all' || s.city === F.city);
+  if (F.store !== 'all' && !stores.some(s => s.store_id === F.store)) F.store = 'all';
+  fillSelect('fStore', [['all', 'All stores'], ...stores.map(s => [s.store_id, s.store_name])], F.store);
+  const cons = D.consultants.filter(c => (F.city === 'all' || c.city === F.city) && (F.store === 'all' || c.store_id === F.store));
+  if (F.consultant !== 'all' && !cons.some(c => c.consultant_id === F.consultant)) F.consultant = 'all';
+  fillSelect('fCons', [['all', 'All consultants'], ...cons.map(c => [c.consultant_id, c.consultant_name])], F.consultant);
+  fillSelect('fCat', [['all', 'All categories'], ...CATS.map(c => [c, c])], F.category);
+  fillSelect('fMonth', MONTHS.slice().reverse().map(m => [m, mLabel(m) + (m === TODAY_MONTH ? ' (to date)' : '')]), F.month);
+  const sc = scopeConsultants();
+  $('#scopeText').textContent = `Scope: ${sc.length} consultant${sc.length === 1 ? '' : 's'} · ${new Set(sc.map(c => c.store_id)).size} store(s)` + (F.category !== 'all' ? ` · ${F.category}` : '');
+}
+[['fCity', 'city'], ['fStore', 'store'], ['fCons', 'consultant'], ['fCat', 'category'], ['fMonth', 'month']].forEach(([id, key]) => {
+  $('#' + id).addEventListener('change', (e) => { F[key] = e.target.value; buildFilters(); renderActive(); });
+});
+$('#fReset').addEventListener('click', () => { Object.assign(F, { city: 'all', store: 'all', consultant: 'all', category: 'all', month: TODAY_MONTH }); buildFilters(); renderActive(); });
+
+/* segmented controls */
+const SEG = { trendMode: 'daily', breakMode: 'category', bestPeriod: 'month', bestMeasure: 'rev', detailMode: 'cons' };
+Object.keys(SEG).forEach(id => {
+  $('#' + id).addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    SEG[id] = b.dataset.v;
+    $('#' + id).querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
+    if (id === 'detailMode') { DETAIL.sel = null; DETAIL.sort = null; }
+    renderActive();
+  });
+});
+
+/* ---------- Charts ---------- */
+const charts = {};
+function mk(id, cfg) {
+  if (!HAS_CHART) return null;
+  if (charts[id]) charts[id].destroy();
+  charts[id] = new Chart(document.getElementById(id), cfg);
+  return charts[id];
+}
+// reference lines (read from dataset[0].refLines = {axis, lines:[{value,label,color}]})
+const refLinesPlugin = {
+  id: 'refLines',
+  afterDatasetsDraw(chart) {
+    const spec = chart.data.datasets[0] && chart.data.datasets[0].refLines; if (!spec) return;
+    const { ctx, chartArea: a } = chart, scale = chart.scales[spec.axis]; if (!scale) return;
+    ctx.save();
+    spec.lines.forEach(l => {
+      const p = scale.getPixelForValue(l.value);
+      if (spec.axis === 'x' ? (p < a.left - 1 || p > a.right + 1) : (p < a.top - 1 || p > a.bottom + 1)) return;
+      ctx.strokeStyle = l.color; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]); ctx.beginPath();
+      if (spec.axis === 'x') { ctx.moveTo(p, a.top); ctx.lineTo(p, a.bottom); } else { ctx.moveTo(a.left, p); ctx.lineTo(a.right, p); }
+      ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = C.ink2; ctx.font = '600 10px system-ui, sans-serif';
+      if (spec.axis === 'x') { ctx.textAlign = 'center'; ctx.fillText(l.label, p, a.top - 5); }
+      else { ctx.textAlign = 'right'; ctx.fillText(l.label, a.right, p - 5); }
+    });
+    ctx.restore();
+  }
+};
+// value labels at bar ends (dataset.labelFmt = fn(value) → string)
+const barLabelsPlugin = {
+  id: 'barLabels',
+  afterDatasetsDraw(chart) {
+    const { ctx } = chart;
+    chart.data.datasets.forEach((ds, di) => {
+      if (!ds.labelFmt) return;
+      const meta = chart.getDatasetMeta(di); if (meta.hidden) return;
+      ctx.save(); ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = C.ink2; ctx.textBaseline = 'middle';
+      meta.data.forEach((bar, i) => {
+        const v = ds.data[i]; if (v == null) return;
+        const t = ds.labelFmt(v, i);
+        if (chart.options.indexAxis === 'y') { ctx.textAlign = v < 0 ? 'right' : 'left'; ctx.fillText(t, bar.x + (v < 0 ? -6 : 6), bar.y); }
+        else { ctx.textAlign = 'center'; ctx.fillText(t, bar.x, bar.y - 9); }
+      });
+      ctx.restore();
+    });
+  }
+};
+if (HAS_CHART) {
+  Chart.register(refLinesPlugin, barLabelsPlugin);
+  Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+  Chart.defaults.font.size = 11;
+  Chart.defaults.color = C.muted;
+  Chart.defaults.borderColor = C.grid;
+  Chart.defaults.animation = false;
+  Chart.defaults.maintainAspectRatio = false;
+  Chart.defaults.plugins.legend.labels.usePointStyle = true;
+  Chart.defaults.plugins.legend.labels.boxWidth = 8;
+  Chart.defaults.plugins.legend.labels.color = C.ink2;
+  Chart.defaults.plugins.tooltip.backgroundColor = '#1c1c1b';
+  Chart.defaults.plugins.tooltip.padding = 10;
+  Chart.defaults.plugins.tooltip.cornerRadius = 6;
+  Chart.defaults.plugins.tooltip.boxPadding = 4;
+}
+const noChartMsg = '<div class="empty">Charts need an internet connection (Chart.js is loaded from a CDN). Tables and numbers still work.</div>';
+function noChart(id) { const el = document.getElementById(id); if (el) el.parentElement.innerHTML = noChartMsg; }
+const barBase = { borderRadius: 4, borderSkipped: 'start', maxBarThickness: 28 };
+const axisX = (extra = {}) => ({ grid: { color: C.grid, drawTicks: false }, border: { color: C.axis }, ticks: { padding: 6 }, ...extra });
+
+/* ---------- KPI card ---------- */
+function kpiCard({ label, value, sub, info, st, tag }) {
+  return `<div class="kpi ${st ? 'st-' + st : ''}">
+    <div class="kpi-h"><span>${esc(label)}</span><span class="info" tabindex="0" role="note" aria-label="${esc(info)}" data-tip="${esc(info)}">i</span></div>
+    <div class="kpi-v">${value}</div><div class="kpi-s">${sub}</div>${tag ? `<div class="kpi-tag">${tag}</div>` : ''}</div>`;
+}
+
+/* =====================================================================
+   PAGE 1 — Today & This Month
+   ===================================================================== */
+function renderToday() {
+  const M = F.month, days = dim(M), el = elapsed(M);
+  const refDay = M === TODAY_MONTH ? TODAY : M + '-' + String(days).padStart(2, '0');
+  const cons = scopeConsultants().filter(c => activeIn(c, M));
+  const catOn = F.category !== 'all';
+  const predOn = predMonths.has(M), isLive = M === ML.live_month;
+  const preds = predOn ? cons.map(c => PRED.get(M + '|' + c.consultant_id)).filter(Boolean) : [];
+  const nModel = preds.filter(p => p.model_flag).length, nHigh = preds.filter(p => p.risk >= HIGH_RISK).length;
+  const allTag = catOn ? 'Target metrics use all categories (targets are set on total revenue).' : '';
+
+  const monthTarget = cons.reduce((a, c) => a + (targetMap.get(M + '|' + c.consultant_id) || 0), 0);
+  const proT = monthTarget * el / days, dailyT = monthTarget / days;
+  const allRows = salesWhere({ month: M, useCategory: false });
+  const rows = catOn ? allRows.filter(s => s.category === F.category) : allRows;
+  const S = summarize(rows), SA = catOn ? summarize(allRows) : S;
+  const dayAll = allRows.filter(s => s.date === refDay).reduce((a, s) => a + s.net_amount_tl, 0);
+  const dayAch = dailyT ? dayAll / dailyT : null, monAch = proT ? SA.rev / proT : null;
+  const ranks = cons.map(c => ({ c, ...consAch(c.consultant_id, M) })).map(r => ({ ...r, st: status(r.ach) }));
+  const below = ranks.filter(r => r.st === 'red');
+  const isToday = refDay === TODAY;
+
+  $('#kpis').innerHTML = [
+    kpiCard({ label: isToday ? 'Today\'s sales' : `Sales on ${dLabel(refDay)}`, value: tl(dayAll), st: status(dayAch),
+      sub: `${chip(status(dayAch), pct(dayAch) + ' of daily target')} <span class="muted">target ${tlc(dailyT)}</span>`,
+      info: `Net sales (after discounts) on ${dLabel(refDay)} for consultants in scope, all categories. Daily target = sum of their monthly targets ÷ ${days} days. % = sales ÷ daily target.`,
+      tag: catOn ? 'All categories.' : '' }),
+    kpiCard({ label: M === TODAY_MONTH ? 'This month vs target' : `${mLabel(M)} vs target`, value: pct(monAch), st: status(monAch),
+      sub: `${tlc(SA.rev)} of ${tlc(proT)} ${el < days ? 'pro-rated ' : ''}target`,
+      info: `Month-to-date net sales ÷ pro-rated monthly target. Pro-rated target = monthly target × elapsed days (${el}) ÷ days in month (${days}). Full-month target in scope: ${tl(monthTarget)}. Uses all categories.`,
+      tag: el < days ? `Full-month target ${tlc(monthTarget)} · day ${el} of ${days}` : '' }),
+    kpiCard({ label: 'Units sold', value: nf0.format(S.units), sub: `${nf0.format(S.tx)} transactions in ${mShort(M)}`,
+      info: 'Sum of quantity over all sale lines in the selected month and filters. Each item in a bundle counts as one unit.' }),
+    kpiCard({ label: 'Average basket', value: tl(S.basket), sub: `Net sales ${tlc(S.rev)} ÷ ${nf0.format(S.tx)} transactions`,
+      info: 'Net sales ÷ number of distinct transactions (receipts) in the selected month. With a category filter, only lines of that category are counted, over transactions that contain it.' }),
+    kpiCard({ label: 'Bundle rate', value: pct(S.bundleRate, 1), sub: `${nf0.format(S.btx)} bundles · W+D ${S.wd} · Kitchen ${S.ks}`,
+      info: 'Transactions that include a bundle (Washer + Dryer or Kitchen Set = oven + hob + hood) ÷ all transactions in the selected month and filters.' }),
+    kpiCard({ label: `Below ${THRESHOLDS.TARGET_RED_BELOW * 100}% — rule vs model`, value: `${below.length} <span style="font-size:15px;color:var(--muted)">/ ${cons.length}</span>`,
+      st: below.length ? 'red' : 'green',
+      sub: predOn ? `${isLive ? 'Rule now' : 'Ended below 80%'} · <b>model ⚑ ${nModel}</b> (${nHigh} high risk)` : (below.length ? chip('red', 'Needs attention') : chip('green', 'All at or above 80%')),
+      info: `Big number = phase-1 rule: consultants whose achievement (sales ÷ pro-rated target, all categories) is below ${THRESHOLDS.TARGET_RED_BELOW * 100}%. Model ⚑ = consultants the early-warning model (run on day 15) expects to FINISH the month below 80% (risk ≥ ${pct(ML.threshold)}; high risk ≥ ${pct(HIGH_RISK)}).`,
+      tag: predOn ? (isLive ? 'Model scored on day 15 of the month.' : 'Test month: model was scored on day 15, before the outcome.') : 'Model scores exist for Jul–Oct 2026 (test) and Nov 2026 (live).' })
+  ].join('');
+
+  // ---- trend ----
+  const mode = SEG.trendMode;
+  let note = catOn ? `Showing ${F.category} only — target line hidden because targets are set on total revenue.` : '';
+  if (!HAS_CHART) { noChart('cTrend'); }
+  else if (mode === 'monthly') {
+    const scopeAll = salesWhere({});
+    const byM = groupBy(scopeAll, s => s._m);
+    const sales = MONTHS.map(m => (byM.get(m) || []).reduce((a, s) => a + s.net_amount_tl, 0));
+    const tg = MONTHS.map(m => cons.reduce((a, c) => a + (targetMap.get(m + '|' + c.consultant_id) || 0), 0) * elapsed(m) / dim(m));
+    $('#trendTitle').textContent = 'Monthly sales vs target';
+    note = note || `${mShort(TODAY_MONTH)} is month-to-date; its target is pro-rated to day ${elapsed(TODAY_MONTH)}.`;
+    mk('cTrend', {
+      type: 'bar',
+      data: { labels: MONTHS.map(m => mShort(m) + (m === TODAY_MONTH ? '*' : '')), datasets: [
+        ...(catOn ? [] : [{ type: 'line', label: 'Target', data: tg, borderColor: C.ink2, borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, order: 0 }]),
+        { label: 'Net sales', data: sales, backgroundColor: MONTHS.map(m => m === F.month ? C.s1 : '#86b6ef'), ...barBase, order: 1 }
+      ] },
+      options: { interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { display: !catOn, position: 'top', align: 'end' }, tooltip: { callbacks: { label: (c) => ` ${c.dataset.label}: ${tl(c.raw)}` } } },
+        scales: { x: { grid: { display: false }, border: { color: C.axis } }, y: axisX({ beginAtZero: true, ticks: { callback: v => tlc(v) } }) } }
+    });
+  } else {
+    const dayList = Array.from({ length: days }, (_, i) => M + '-' + String(i + 1).padStart(2, '0'));
+    const byDay = {}; rows.forEach(s => { byDay[s.date] = (byDay[s.date] || 0) + s.net_amount_tl; });
+    const daily = dayList.map((d, i) => i < el ? (byDay[d] || 0) : null);
+    const labels = dayList.map(d => String(+d.slice(8)));
+    if (mode === 'daily') {
+      $('#trendTitle').textContent = `Daily sales vs daily target — ${mLabel(M)}`;
+      mk('cTrend', {
+        type: 'bar',
+        data: { labels, datasets: [
+          ...(catOn ? [] : [{ type: 'line', label: 'Daily target', data: dayList.map(() => dailyT), borderColor: C.ink2, borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 0, order: 0 }]),
+          { label: 'Net sales', data: daily, backgroundColor: C.s1, ...barBase, maxBarThickness: 18, order: 1 }
+        ] },
+        options: { interaction: { mode: 'index', intersect: false },
+          plugins: { legend: { display: !catOn, position: 'top', align: 'end' },
+            tooltip: { callbacks: { title: (it) => dLabel(dayList[it[0].dataIndex]), label: (c) => c.raw == null ? null : ` ${c.dataset.label}: ${tl(c.raw)}` } } },
+          scales: { x: { grid: { display: false }, border: { color: C.axis }, ticks: { autoSkip: true, maxRotation: 0 } }, y: axisX({ beginAtZero: true, ticks: { callback: v => tlc(v) } }) } }
+      });
+    } else {
+      $('#trendTitle').textContent = `Cumulative sales vs target pace — ${mLabel(M)}`;
+      let run = 0; const cum = daily.map(v => v == null ? null : (run += v));
+      mk('cTrend', {
+        type: 'line',
+        data: { labels, datasets: [
+          { label: 'Cumulative net sales', data: cum, borderColor: C.s1, backgroundColor: C.s1, borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, tension: 0.2 },
+          ...(catOn ? [] : [{ label: 'Target pace', data: dayList.map((_, i) => monthTarget * (i + 1) / days), borderColor: C.ink2, borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4 }])
+        ] },
+        options: { interaction: { mode: 'index', intersect: false },
+          plugins: { legend: { position: 'top', align: 'end' },
+            tooltip: { callbacks: { title: (it) => dLabel(dayList[it[0].dataIndex]), label: (c) => c.raw == null ? null : ` ${c.dataset.label}: ${tl(c.raw)}` } } },
+          scales: { x: { grid: { display: false }, border: { color: C.axis }, ticks: { maxRotation: 0 } }, y: axisX({ beginAtZero: true, ticks: { callback: v => tlc(v) } }) } }
+      });
+    }
+  }
+  $('#trendNote').textContent = note;
+
+  // ---- breakdown ----
+  const bm = SEG.breakMode;
+  const keyFn = bm === 'category' ? (s => s.category) : (s => s.store_name);
+  const g = [...groupBy(rows, keyFn)].map(([k, v]) => [k, v.reduce((a, s) => a + s.net_amount_tl, 0)]).sort((a, b) => b[1] - a[1]);
+  const tot = g.reduce((a, x) => a + x[1], 0);
+  $('#breakNote').textContent = `Net sales by ${bm} — ${mLabel(M)}${catOn ? ' · ' + F.category : ''}`;
+  if (HAS_CHART) mk('cBreak', {
+    type: 'bar',
+    data: { labels: g.map(x => x[0]), datasets: [{ label: 'Net sales', data: g.map(x => x[1]), backgroundColor: C.s1, ...barBase, labelFmt: v => tlc(v) }] },
+    options: { indexAxis: 'y', layout: { padding: { right: 56 } },
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => ` ${tl(c.raw)} · ${pct(c.raw / tot, 1)} of total` } } },
+      scales: { x: axisX({ beginAtZero: true, ticks: { callback: v => tlc(v), maxTicksLimit: 5 } }), y: { grid: { display: false }, border: { color: C.axis }, ticks: { color: C.ink2 } } } }
+  });
+
+  // ---- ranking ----
+  const rk = ranks.slice().sort((a, b) => (b.ach ?? -1) - (a.ach ?? -1));
+  $('#rankLegend').innerHTML = ['red', 'amber', 'green'].map(s => chip(s)).join('') +
+    `<span class="muted" style="font-size:12px">Sales ÷ ${el < days ? 'pro-rated ' : ''}monthly target · ${mLabel(M)}${catOn ? ' · all categories' : ''}${predOn ? ' · ⚑ = model early warning' : ''}</span>`;
+  $('#rankWrap').style.height = (rk.length * 26 + 70) + 'px';
+  if (HAS_CHART) {
+    const maxA = Math.max(1.2, ...rk.map(r => r.ach || 0));
+    mk('cRank', {
+      type: 'bar',
+      data: { labels: rk.map(r => { const p = PRED.get(M + '|' + r.c.consultant_id); return (p && p.model_flag ? '⚑ ' : '') + r.c.consultant_name; }), datasets: [{
+        label: 'Achievement', data: rk.map(r => r.ach == null ? null : +(r.ach * 100).toFixed(1)),
+        backgroundColor: rk.map(r => STATUS[r.st].color), ...barBase, maxBarThickness: 18,
+        labelFmt: v => v.toFixed(0) + '%',
+        refLines: { axis: 'x', lines: [
+          { value: THRESHOLDS.TARGET_RED_BELOW * 100, label: THRESHOLDS.TARGET_RED_BELOW * 100 + '%', color: C.crit },
+          { value: THRESHOLDS.TARGET_GREEN_FROM * 100, label: THRESHOLDS.TARGET_GREEN_FROM * 100 + '%', color: C.ink2 }] }
+      }] },
+      options: { indexAxis: 'y', layout: { padding: { right: 40, top: 14 } },
+        plugins: { legend: { display: false }, tooltip: { callbacks: {
+          title: (it) => { const r = rk[it[0].dataIndex]; return `${r.c.consultant_name} · ${r.c.store_name}`; },
+          label: (c) => { const r = rk[c.dataIndex], p = PRED.get(M + '|' + r.c.consultant_id); return [` Achievement: ${pct(r.ach, 1)} (${STATUS[r.st].label})`, ` Sales: ${tl(r.rev)}`, ` ${el < days ? 'Pro-rated target' : 'Target'}: ${tl(r.proT)}`, ...(p ? [` Model risk (day 15): ${pct(p.risk)}${p.model_flag ? ' ⚑' : ''}`] : [])]; } } } },
+        scales: { x: axisX({ min: 0, max: Math.ceil(maxA * 10 + 1) * 10, ticks: { callback: v => v + '%', maxTicksLimit: 7 } }), y: { grid: { display: false }, border: { color: C.axis }, ticks: { color: C.ink2 } } } }
+    });
+  } else $('#rankWrap').innerHTML = noChartMsg;
+
+  // ---- needs attention: phase-1 rule next to the early-warning model ----
+  const remain = days - el;
+  if (!predOn) {
+    $('#attnBadge').innerHTML = below.length ? chip('red', below.length + ' below ' + THRESHOLDS.TARGET_RED_BELOW * 100 + '%') : chip('green', 'None');
+    $('#attnNote').textContent = `Phase-1 rule only: consultants below 80% of their ${el < days ? 'pro-rated ' : ''}target in ${mLabel(M)}. Model scores exist for Jul–Oct 2026 (test months) and Nov 2026 (live) — pick one of those months to compare.`;
+    $('#attnList').innerHTML = below.length ? below.sort((a, b) => a.ach - b.ach).map(r =>
+      `<div class="attn-item"><div><div class="n">${esc(r.c.consultant_name)}</div><div class="m">${esc(r.c.store_name)} · sales ${tlc(r.rev)} vs ${tlc(r.proT)} target</div></div><div class="r">${chip('red', pct(r.ach))}</div></div>`).join('')
+      : '<div class="alert ok"><span class="ic">✓</span>No consultant in scope is below the threshold this month.</div>';
+    return;
+  }
+  const items = ranks.map(r => ({ ...r, p: PRED.get(M + '|' + r.c.consultant_id) })).filter(r => r.p && (r.p.model_flag || r.p.rule_flag || r.st === 'red'))
+    .sort((a, b) => b.p.risk - a.p.risk);
+  $('#attnBadge').innerHTML = `${chip('red', 'Rule ' + (isLive ? below.length : preds.filter(p => p.rule_flag).length))} <span class="chip amber"><span class="ic">⚑</span>Model ${nModel}</span>`;
+  $('#attnNote').innerHTML = isLive
+    ? `Live month, scored on day 15. <b>Rule</b> = below 80% of pro-rated target today. <b>Model</b> = risk of finishing ${mLabel(M)} below 80% (⚑ when ≥ ${pct(ML.threshold)}). Sorted by model risk.` + (remain > 0 ? ` "Needed/day" = remaining target ÷ ${remain} days.` : '')
+    : `Test month: both warnings as they looked on <b>day 15</b>, next to how the month really ended. ✓ = warning was right.`;
+  $('#attnList').innerHTML = items.length ? items.map(r => {
+    const p = r.p, need = remain > 0 ? Math.max(0, r.fullT - r.rev) / remain : null;
+    const ruleNow = isLive ? (r.st === 'red' ? chip('red', 'Rule ' + pct(r.ach)) : chip(r.st, 'Rule ' + pct(r.ach))) : (p.rule_flag ? chip('red', 'Rule day 15: ' + pct(p.pace15)) : chip('green', 'Rule day 15: ' + pct(p.pace15)));
+    const outcome = isLive ? '' : `<div class="m">Ended at <b>${pct(p.ach_final)}</b> ${p.below80 ? '▼' : '▲'} · model ${p.model_flag === p.below80 ? '✓' : '✗'} · rule ${p.rule_flag === p.below80 ? '✓' : '✗'}</div>`;
+    return `<div class="attn-item"><div><div class="n">${esc(r.c.consultant_name)}</div><div class="m">${esc(r.c.store_name)} · projected month-end ${pct(p.projected_ach)}${isLive && need != null ? ` · needed/day ${tlc(need)}` : ''}</div>${outcome}</div>
+      <div class="r">${riskChip(p)}<div style="margin-top:4px">${ruleNow}</div></div></div>`;
+  }).join('') : '<div class="alert ok"><span class="ic">✓</span>Neither the rule nor the model flags anyone in this scope.</div>';
+}
+
+/* =====================================================================
+   PAGE 2 — Best Sellers & Bundles
+   ===================================================================== */
+function renderBest() {
+  const M = F.month, period = SEG.bestPeriod, measure = SEG.bestMeasure;
+  const rows = period === 'month' ? salesWhere({ month: M }) : salesWhere({});
+  const periodLabel = period === 'month' ? mLabel(M) : `${mShort(MONTHS[0])} – ${mShort(TODAY_MONTH)}`;
+
+  // top models
+  const g = [...groupBy(rows, s => s.product_id)].map(([pid, v]) => ({ pid, rev: v.reduce((a, s) => a + s.net_amount_tl, 0), units: v.reduce((a, s) => a + s.quantity, 0) }))
+    .sort((a, b) => b[measure] - a[measure]).slice(0, 10);
+  $('#topTitle').textContent = `Top ${g.length} models by ${measure === 'rev' ? 'net sales' : 'units'} — ${periodLabel}`;
+  if (HAS_CHART) mk('cTop', {
+    type: 'bar',
+    data: { labels: g.map(x => prodById[x.pid].model), datasets: [{ label: measure === 'rev' ? 'Net sales' : 'Units', data: g.map(x => x[measure]),
+      backgroundColor: C.s1, ...barBase, maxBarThickness: 20, labelFmt: v => measure === 'rev' ? tlc(v) : nf0.format(v) }] },
+    options: { indexAxis: 'y', layout: { padding: { right: 56 } },
+      plugins: { legend: { display: false }, tooltip: { callbacks: {
+        title: (it) => prodById[g[it[0].dataIndex].pid].model + ' · ' + prodById[g[it[0].dataIndex].pid].category,
+        label: (c) => { const x = g[c.dataIndex]; return [` Net sales: ${tl(x.rev)}`, ` Units: ${nf0.format(x.units)}`]; } } } },
+      scales: { x: axisX({ beginAtZero: true, ticks: { callback: v => measure === 'rev' ? tlc(v) : v, maxTicksLimit: 5 } }), y: { grid: { display: false }, border: { color: C.axis }, ticks: { color: C.ink2 } } } }
+  }); else noChart('cTop');
+
+  // bundles
+  const S = summarize(rows);
+  const bl = rows.filter(s => s.bundle_id);
+  const byType = (t) => { const v = bl.filter(s => s.bundle_type === t); const ids = new Set(v.map(s => s.bundle_id)); const net = v.reduce((a, s) => a + s.net_amount_tl, 0), gross = v.reduce((a, s) => a + s.unit_price_tl * s.quantity, 0); return { n: ids.size, net, disc: gross - net }; };
+  const wd = byType('Washer + Dryer'), ks = byType('Kitchen Set');
+  $('#bundleTiles').innerHTML = `
+    <div class="tile"><div class="l">Bundle rate</div><div class="v">${pct(S.bundleRate, 1)}</div><div class="s">${nf0.format(S.btx)} of ${nf0.format(S.tx)} transactions</div></div>
+    <div class="tile"><div class="l">Washer + Dryer</div><div class="v">${nf0.format(wd.n)}</div><div class="s">${tlc(wd.net)} net · ${tlc(wd.disc)} discount given</div></div>
+    <div class="tile"><div class="l">Kitchen Set</div><div class="v">${nf0.format(ks.n)}</div><div class="s">${tlc(ks.net)} net · ${tlc(ks.disc)} discount given</div></div>`;
+  const combos = [...groupBy(bl, s => s.bundle_id)].map(([id, v]) => ({ type: v[0].bundle_type, key: v.map(s => s.model.replace('Arçelik ', '')).join(' + '), net: v.reduce((a, s) => a + s.net_amount_tl, 0) }));
+  const cg = [...groupBy(combos, c => c.type + '|' + c.key)].map(([k, v]) => ({ type: v[0].type, key: v[0].key, n: v.length, net: v.reduce((a, c) => a + c.net, 0) })).sort((a, b) => b.n - a.n).slice(0, 8);
+  $('#comboTable').innerHTML = cg.length ? `<table><thead><tr><th>Bundle</th><th>Models</th><th class="num">Count</th><th class="num">Net sales</th></tr></thead><tbody>${cg.map(c =>
+    `<tr><td>${esc(c.type)}</td><td style="white-space:normal">${esc(c.key)}</td><td class="num">${c.n}</td><td class="num">${tlc(c.net)}</td></tr>`).join('')}</tbody></table>` :
+    '<div class="empty">No bundles in this selection (bundles need a washer/dryer or kitchen category).</div>';
+
+  // bundle trend
+  const scopeAll = salesWhere({});
+  const byM = groupBy(scopeAll, s => s._m);
+  const trend = MONTHS.map(m => summarize(byM.get(m) || []));
+  if (HAS_CHART) mk('cBundleTrend', {
+    type: 'line',
+    data: { labels: MONTHS.map(m => mShort(m) + (m === TODAY_MONTH ? '*' : '')), datasets: [
+      { label: 'All bundles', data: trend.map(t => t.tx ? t.btx / t.tx * 100 : null), borderColor: C.s1, backgroundColor: C.s1, borderWidth: 2, pointRadius: 3, pointHoverRadius: 6 },
+      { label: 'Washer + Dryer', data: trend.map(t => t.tx ? t.wd / t.tx * 100 : null), borderColor: C.s2, backgroundColor: C.s2, borderWidth: 2, pointRadius: 3, pointHoverRadius: 6 },
+      { label: 'Kitchen Set', data: trend.map(t => t.tx ? t.ks / t.tx * 100 : null), borderColor: C.s3, backgroundColor: C.s3, borderWidth: 2, pointRadius: 3, pointHoverRadius: 6 }
+    ] },
+    options: { interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { position: 'top', align: 'end' }, tooltip: { callbacks: { label: (c) => ` ${c.dataset.label}: ${c.raw == null ? '–' : c.raw.toFixed(1) + '%'}`, afterBody: (it) => `Transactions: ${nf0.format(trend[it[0].dataIndex].tx)}` } } },
+      scales: { x: { grid: { display: false }, border: { color: C.axis } }, y: axisX({ beginAtZero: true, ticks: { callback: v => v + '%' } }) } }
+  }); else noChart('cBundleTrend');
+
+  // no sale in last N days
+  document.querySelectorAll('.nsd').forEach(e => e.textContent = THRESHOLDS.NO_SALE_DAYS);
+  const last = lastSoldMap();
+  const prods = D.products.filter(p => F.category === 'all' || p.category === F.category);
+  const stale = prods.filter(p => !last[p.product_id] || last[p.product_id] < NO_SALE_FROM)
+    .map(p => ({ p, last: last[p.product_id] || null })).sort((a, b) => (a.last || '') < (b.last || '') ? -1 : 1);
+  $('#noSaleBadge').innerHTML = stale.length ? warnChip(stale.length + ' model' + (stale.length > 1 ? 's' : '')) : chip('green', 'None');
+  $('#noSaleNote').textContent = `Models with no sale between ${dLabel(NO_SALE_FROM)} and ${dLabel(TODAY)} in the current city/store/consultant scope (month filter not applied).`;
+  $('#noSaleList').innerHTML = stale.length ? `<table><thead><tr><th>Model</th><th>Category</th><th>Last sold</th><th class="num">Days since</th></tr></thead><tbody>${stale.map(x =>
+    `<tr><td>${warnChip('')} ${esc(x.p.model)}</td><td>${esc(x.p.category)}</td><td>${x.last ? dLabel(x.last) : 'Never'}</td><td class="num">${x.last ? daysBetween(x.last, TODAY) : '–'}</td></tr>`).join('')}</tbody></table>` :
+    '<div class="alert ok"><span class="ic">✓</span>Every model sold at least once in the window.</div>';
+}
+function lastSoldMap() {
+  const last = {};
+  for (const s of salesWhere({ useCategory: false })) if (!last[s.product_id] || s.date > last[s.product_id]) last[s.product_id] = s.date;
+  return last;
+}
+
+/* =====================================================================
+   PAGE 3 — Rival Comparison
+   ===================================================================== */
+let rivalPid = D.products[0].product_id;
+const ENERGY = ['A+++', 'A++', 'A+', 'A', 'B', 'C', 'D', 'E', 'F', 'G'];
+$('#rivalSel').addEventListener('change', (e) => { rivalPid = e.target.value; renderRival(); });
+function renderRival() {
+  const prods = D.products.filter(p => F.category === 'all' || p.category === F.category);
+  if (!prods.some(p => p.product_id === rivalPid)) rivalPid = prods[0].product_id;
+  $('#rivalSel').innerHTML = [...groupBy(prods, p => p.category)].map(([cat, ps]) =>
+    `<optgroup label="${esc(cat)}">${ps.map(p => `<option value="${p.product_id}"${p.product_id === rivalPid ? ' selected' : ''}>${esc(p.model)}${priceGap(p.product_id) >= THRESHOLDS.RIVAL_PRICE_WARN ? '  ⚠' : ''}</option>`).join('')}</optgroup>`).join('');
+
+  const p = prodById[rivalPid], r = rivalOf[rivalPid], gap = priceGap(rivalPid);
+  const warn = gap >= THRESHOLDS.RIVAL_PRICE_WARN;
+  const cmpNum = (a, b, lowerBetter, unit) => {
+    if (a == null || b == null) return '<span class="same">–</span>';
+    const d = a - b; if (d === 0) return '<span class="same">Same</span>';
+    const good = lowerBetter ? d < 0 : d > 0;
+    return `<span class="${good ? 'better' : 'worse'}">${good ? '▲' : '▼'} ${d > 0 ? '+' : ''}${nf0.format(d)}${unit ? ' ' + unit : ''} ${good ? '(Arçelik better)' : '(rival better)'}</span>`;
+  };
+  const cmpEnergy = (a, b) => {
+    const ia = ENERGY.indexOf(a), ib = ENERGY.indexOf(b);
+    if (ia < 0 || ib < 0) return '<span class="same">Not rated</span>';
+    if (ia === ib) return '<span class="same">Same</span>';
+    return ia < ib ? '<span class="better">▲ Arçelik more efficient</span>' : '<span class="worse">▼ Rival more efficient</span>';
+  };
+  const last = lastSoldMap()[rivalPid] || null;
+  const unitsM = salesWhere({ month: F.month, useCategory: false }).filter(s => s.product_id === rivalPid).reduce((a, s) => a + s.quantity, 0);
+  const stale = !last || last < NO_SALE_FROM;
+  $('#rivalCard').innerHTML = `
+    <div class="rival-head">
+      <div><div class="muted" style="font-size:12px">${esc(p.category)} · ${esc(p.product_id)}</div><h3 style="font-size:16px">${esc(p.model)} <span class="muted" style="font-weight:400">vs</span> ${esc(r.model)}</h3></div>
+      <div style="text-align:right"><div class="muted" style="font-size:12px">Price gap vs ${esc(r.brand)}</div><div class="gap-big" style="color:${warn ? '#a32626' : C.ink}">${spct(gap)}</div></div>
+    </div>
+    ${warn ? `<div class="alert"><span class="ic">⚠</span><div><b>Arçelik is ${pct(gap, 1)} more expensive than the rival</b> (threshold ${THRESHOLDS.RIVAL_PRICE_WARN * 100}%). Lead with the differences in the table below (warranty, energy, noise) or check if a bundle offer applies.</div></div>` :
+      `<div class="alert ok"><span class="ic">✓</span><div>Price gap is below the ${THRESHOLDS.RIVAL_PRICE_WARN * 100}% warning threshold.</div></div>`}
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>Spec</th><th>Arçelik</th><th>${esc(r.brand)}</th><th>Difference</th></tr></thead>
+      <tbody>
+        <tr><td>Model</td><td>${esc(p.model)}</td><td>${esc(r.model)}</td><td></td></tr>
+        <tr><td>Capacity</td><td>${p.capacity} ${esc(p.capacity_unit)}</td><td>${r.capacity} ${esc(r.capacity_unit)}</td><td>${cmpNum(p.capacity, r.capacity, false, p.capacity_unit)}</td></tr>
+        <tr><td>Energy class</td><td>${esc(p.energy_class)}</td><td>${esc(r.energy_class)}</td><td>${cmpEnergy(p.energy_class, r.energy_class)}</td></tr>
+        <tr><td>Noise</td><td>${p.noise_db == null ? '–' : p.noise_db + ' dB'}</td><td>${r.noise_db == null ? '–' : r.noise_db + ' dB'}</td><td>${cmpNum(p.noise_db, r.noise_db, true, 'dB')}</td></tr>
+        <tr><td>Warranty</td><td>${p.warranty_years} years</td><td>${r.warranty_years} years</td><td>${cmpNum(p.warranty_years, r.warranty_years, false, 'yr')}</td></tr>
+        <tr><td><b>Price</b></td><td><b>${tl(p.list_price_tl)}</b></td><td><b>${tl(r.price_tl)}</b></td><td>${warn ? warnChip(spct(gap) + ' (' + tl(p.list_price_tl - r.price_tl) + ')') : `<span class="same">${spct(gap)} (${tl(p.list_price_tl - r.price_tl)})</span>`}</td></tr>
+      </tbody></table></div>
+    <h4 style="margin:14px 0 4px;font-size:13px">Sales context (current filter scope)</h4>
+    <div style="font-size:13px;color:var(--ink-2)">${nf0.format(unitsM)} units sold in ${mLabel(F.month)} · last sold ${last ? dLabel(last) : 'never'} ${stale ? warnChip(`No sale in last ${THRESHOLDS.NO_SALE_DAYS} days`) : ''}</div>
+    <div class="muted" style="font-size:11px;margin-top:10px">Prices are current list prices (Nov 2026). Higher capacity/warranty and lower noise are treated as better.</div>`;
+
+  // gap chart
+  const all = prods.map(x => ({ pid: x.product_id, gap: priceGap(x.product_id) })).sort((a, b) => b.gap - a.gap);
+  $('#gapWrap').style.height = (all.length * 24 + 70) + 'px';
+  if (!HAS_CHART) { $('#gapWrap').innerHTML = noChartMsg; return; }
+  const ext = Math.max(0.2, ...all.map(x => Math.abs(x.gap))) * 100;
+  mk('cGap', {
+    type: 'bar',
+    data: { labels: all.map(x => prodById[x.pid].model.replace('Arçelik ', '')), datasets: [{
+      label: 'Price gap', data: all.map(x => +(x.gap * 100).toFixed(1)),
+      backgroundColor: all.map(x => x.gap >= THRESHOLDS.RIVAL_PRICE_WARN ? C.crit : C.s1),
+      borderColor: all.map(x => x.pid === rivalPid ? C.ink : 'transparent'), borderWidth: all.map(x => x.pid === rivalPid ? 2 : 0),
+      ...barBase, maxBarThickness: 16, labelFmt: v => (v > 0 ? '+' : '') + v.toFixed(1) + '%',
+      refLines: { axis: 'x', lines: [{ value: THRESHOLDS.RIVAL_PRICE_WARN * 100, label: '+' + THRESHOLDS.RIVAL_PRICE_WARN * 100 + '% warn', color: C.crit }] }
+    }] },
+    options: { indexAxis: 'y', layout: { padding: { right: 48, left: 4, top: 14 } },
+      onClick: (e, els) => { if (els.length) { rivalPid = all[els[0].index].pid; renderRival(); } },
+      onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
+      plugins: { legend: { display: false }, tooltip: { callbacks: {
+        title: (it) => prodById[all[it[0].dataIndex].pid].model + ' vs ' + rivalOf[all[it[0].dataIndex].pid].model,
+        label: (c) => { const x = all[c.dataIndex]; return [` Gap: ${spct(x.gap)}`, ` Arçelik ${tl(prodById[x.pid].list_price_tl)} · ${rivalOf[x.pid].brand} ${tl(rivalOf[x.pid].price_tl)}`]; } } } },
+      scales: { x: axisX({ min: -Math.ceil(ext / 5) * 5, max: Math.ceil(ext / 5) * 5 + 5, ticks: { callback: v => v + '%' } }), y: { grid: { display: false }, border: { color: C.axis }, ticks: { color: C.ink2 } } } }
+  });
+}
+
+/* =====================================================================
+   PAGE 4 — Detail
+   ===================================================================== */
+const DETAIL = { sel: null, sort: null, q: '' };
+$('#detailSearch').addEventListener('input', (e) => { DETAIL.q = e.target.value.trim().toLocaleLowerCase('tr'); renderDetailTable(); });
+let detailRows = [], detailCols = [];
+function renderDetail() {
+  const M = F.month;
+  if (SEG.detailMode === 'cons') {
+    const rows = salesWhere({ month: M });
+    const g = groupBy(rows, s => s.consultant_id);
+    detailRows = scopeConsultants().filter(c => activeIn(c, M)).map(c => {
+      const S = summarize(g.get(c.consultant_id) || []), A = consAch(c.consultant_id, M);
+      const pr = PRED.get(M + '|' + c.consultant_id);
+      return { id: c.consultant_id, name: c.consultant_name, store: c.store_name, city: c.city, risk: pr ? pr.risk : null, _p: pr, rev: S.rev, units: S.units, tx: S.tx, basket: S.basket, bundle: S.bundleRate, target: A.fullT, ach: A.ach, st: status(A.ach) };
+    });
+    detailCols = [
+      { k: 'name', l: 'Consultant' }, { k: 'store', l: 'Store' },
+      { k: 'rev', l: 'Net sales', n: 1, f: v => tl(v) }, { k: 'units', l: 'Units', n: 1, f: v => nf0.format(v) },
+      { k: 'tx', l: 'Trans.', n: 1, f: v => nf0.format(v) }, { k: 'basket', l: 'Avg basket', n: 1, f: v => tl(v) },
+      { k: 'bundle', l: 'Bundle rate', n: 1, f: v => pct(v, 1) }, { k: 'target', l: 'Month target', n: 1, f: v => tl(v) },
+      { k: 'ach', l: 'Achievement', n: 1, f: (v, r) => chip(r.st, pct(v)) },
+      { k: 'risk', l: 'Model risk (day 15)', n: 1, f: (v, r) => riskChip(r._p) }
+    ];
+    if (!DETAIL.sort) DETAIL.sort = { k: 'ach', d: -1 };
+  } else {
+    const rows = salesWhere({ month: M });
+    const g = groupBy(rows, s => s.product_id);
+    const last = lastSoldMap();
+    detailRows = D.products.filter(p => F.category === 'all' || p.category === F.category).map(p => {
+      const v = g.get(p.product_id) || []; const units = v.reduce((a, s) => a + s.quantity, 0), rev = v.reduce((a, s) => a + s.net_amount_tl, 0);
+      const gap = priceGap(p.product_id), ls = last[p.product_id] || null;
+      return { id: p.product_id, name: p.model, cat: p.category, units, rev, avg: units ? rev / units : null, gap, last: ls,
+        flagPrice: gap >= THRESHOLDS.RIVAL_PRICE_WARN, flagStale: !ls || ls < NO_SALE_FROM };
+    });
+    detailCols = [
+      { k: 'name', l: 'Model' }, { k: 'cat', l: 'Category' },
+      { k: 'units', l: 'Units', n: 1, f: v => nf0.format(v) }, { k: 'rev', l: 'Net sales', n: 1, f: v => tl(v) },
+      { k: 'avg', l: 'Avg net price', n: 1, f: v => v == null ? '–' : tl(v) },
+      { k: 'gap', l: 'Gap vs rival', n: 1, f: (v, r) => r.flagPrice ? warnChip(spct(v)) : spct(v) },
+      { k: 'last', l: 'Last sold', f: v => v ? dLabel(v) : 'Never' },
+      { k: 'flags', l: 'Flags', f: (v, r) => [r.flagPrice ? warnChip('Price ≥' + THRESHOLDS.RIVAL_PRICE_WARN * 100 + '%') : '', r.flagStale ? warnChip(`No sale ${THRESHOLDS.NO_SALE_DAYS}d`) : ''].join(' ') }
+    ];
+    if (!DETAIL.sort) DETAIL.sort = { k: 'rev', d: -1 };
+  }
+  if (DETAIL.sel && !detailRows.some(r => r.id === DETAIL.sel)) DETAIL.sel = null;
+  renderDetailTable(); renderDetailPanel();
+}
+function renderDetailTable() {
+  const q = DETAIL.q;
+  let rows = detailRows.filter(r => !q || [r.name, r.store, r.city, r.cat, r.id].some(x => x && String(x).toLocaleLowerCase('tr').includes(q)));
+  const { k, d } = DETAIL.sort;
+  rows = rows.slice().sort((a, b) => { const x = a[k], y = b[k]; if (x == null) return 1; if (y == null) return -1; return (typeof x === 'string' ? x.localeCompare(y, 'tr') : x - y) * d; });
+  $('#detailCount').textContent = `${rows.length} row${rows.length === 1 ? '' : 's'} · ${mLabel(F.month)}${F.category !== 'all' ? ' · ' + F.category : ''}` + (SEG.detailMode === 'cons' && F.category !== 'all' ? ' (target & achievement use all categories)' : '');
+  $('#detailTable').innerHTML = `<table><thead><tr>${detailCols.map(c => `<th class="${c.n ? 'num ' : ''}${c.k !== 'flags' ? 'sortable' : ''}" data-k="${c.k}">${c.l}${k === c.k ? `<span class="arr">${d > 0 ? '▲' : '▼'}</span>` : ''}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(r => `<tr class="clickable${r.id === DETAIL.sel ? ' selected' : ''}" data-id="${r.id}" tabindex="0">${detailCols.map(c => `<td class="${c.n ? 'num' : ''}">${c.f ? c.f(r[c.k], r) : esc(r[c.k])}</td>`).join('')}</tr>`).join('') ||
+      `<tr><td colspan="${detailCols.length}" class="empty">No rows match.</td></tr>`}</tbody></table>`;
+}
+$('#detailTable').addEventListener('click', (e) => {
+  const th = e.target.closest('th.sortable');
+  if (th) { const k = th.dataset.k; DETAIL.sort = DETAIL.sort.k === k ? { k, d: -DETAIL.sort.d } : { k, d: ['name', 'store', 'cat', 'last'].includes(k) ? 1 : -1 }; renderDetailTable(); return; }
+  const tr = e.target.closest('tr[data-id]'); if (tr) { DETAIL.sel = tr.dataset.id; renderDetailTable(); renderDetailPanel(); }
+});
+$('#detailTable').addEventListener('keydown', (e) => { if (e.key === 'Enter') { const tr = e.target.closest('tr[data-id]'); if (tr) { DETAIL.sel = tr.dataset.id; renderDetailTable(); renderDetailPanel(); } } });
+
+function renderDetailPanel() {
+  const P = $('#detailPanel'), M = F.month;
+  if (charts.cDetail) { charts.cDetail.destroy(); delete charts.cDetail; }
+  if (!DETAIL.sel) { P.innerHTML = '<div class="empty">Select a row to see its monthly trend and top items.</div>'; return; }
+  const row = detailRows.find(r => r.id === DETAIL.sel);
+  if (SEG.detailMode === 'cons') {
+    const c = consById[DETAIL.sel];
+    const series = MONTHS.map(m => consAch(c.consultant_id, m));
+    const rows = salesWhere({ month: M }).filter(s => s.consultant_id === c.consultant_id);
+    const top = [...groupBy(rows, s => s.product_id)].map(([pid, v]) => ({ pid, units: v.reduce((a, s) => a + s.quantity, 0), rev: v.reduce((a, s) => a + s.net_amount_tl, 0) })).sort((a, b) => b.rev - a.rev).slice(0, 5);
+    P.innerHTML = `<div class="muted" style="font-size:12px">${esc(c.store_name)} · ${esc(c.city)}</div>
+      <h3 style="font-size:16px;margin:2px 0">${esc(c.consultant_name)} ${chip(row.st, pct(row.ach))} ${row._p ? riskChip(row._p) : ''}</h3>
+      ${row._p && row._p.explanation ? `<div class="m" style="font-size:12px;color:var(--ink-2)">${esc(row._p.explanation)}</div>` : ''}
+      <div class="mini-kpis"><div><div class="l">Net sales</div><div class="v">${tlc(row.rev)}</div></div><div><div class="l">Avg basket</div><div class="v">${tlc(row.basket)}</div></div><div><div class="l">Bundle rate</div><div class="v">${pct(row.bundle, 1)}</div></div></div>
+      <h4>Monthly sales vs target (all categories)</h4><div class="chart h280"><canvas id="cDetail"></canvas></div>
+      <h4>Top models — ${mLabel(M)}${F.category !== 'all' ? ' · ' + esc(F.category) : ''}</h4>
+      ${top.length ? `<table><thead><tr><th>Model</th><th class="num">Units</th><th class="num">Net sales</th></tr></thead><tbody>${top.map(t => `<tr><td>${esc(prodById[t.pid].model)}</td><td class="num">${t.units}</td><td class="num">${tlc(t.rev)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No sales in this selection.</div>'}`;
+    if (HAS_CHART) mk('cDetail', {
+      type: 'bar',
+      data: { labels: MONTHS.map(m => mShort(m) + (m === TODAY_MONTH ? '*' : '')), datasets: [
+        { type: 'line', label: 'Target', data: series.map(s => s.proT), borderColor: C.ink2, borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, order: 0 },
+        { label: 'Net sales', data: series.map(s => s.rev), backgroundColor: series.map(s => STATUS[status(s.ach)].color), ...barBase, maxBarThickness: 18, order: 1 }
+      ] },
+      options: { interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { position: 'top', align: 'end' }, tooltip: { callbacks: { label: (x) => ` ${x.dataset.label}: ${tl(x.raw)}`, afterBody: (it) => `Achievement: ${pct(series[it[0].dataIndex].ach)}` } } },
+        scales: { x: { grid: { display: false }, border: { color: C.axis }, ticks: { maxRotation: 0, autoSkip: true } }, y: axisX({ beginAtZero: true, ticks: { callback: v => tlc(v), maxTicksLimit: 5 } }) } }
+    });
+  } else {
+    const p = prodById[DETAIL.sel], r = rivalOf[DETAIL.sel];
+    const scope = salesWhere({ useCategory: false }).filter(s => s.product_id === p.product_id);
+    const byM = groupBy(scope, s => s._m);
+    const units = MONTHS.map(m => (byM.get(m) || []).reduce((a, s) => a + s.quantity, 0));
+    const topC = [...groupBy(scope.filter(s => s._m === M), s => s.consultant_id)].map(([cid, v]) => ({ cid, units: v.reduce((a, s) => a + s.quantity, 0), rev: v.reduce((a, s) => a + s.net_amount_tl, 0) })).sort((a, b) => b.units - a.units).slice(0, 5);
+    P.innerHTML = `<div class="muted" style="font-size:12px">${esc(p.category)} · ${esc(p.product_id)}</div>
+      <h3 style="font-size:16px;margin:2px 0">${esc(p.model)}</h3>
+      <div style="margin-top:4px">${row.flagPrice ? warnChip('Price ' + spct(row.gap) + ' vs ' + r.brand) : ''} ${row.flagStale ? warnChip(`No sale in last ${THRESHOLDS.NO_SALE_DAYS} days`) : ''}</div>
+      <div class="mini-kpis"><div><div class="l">Units (${mShort(M)})</div><div class="v">${nf0.format(row.units)}</div></div><div><div class="l">List price</div><div class="v">${tlc(p.list_price_tl)}</div></div><div><div class="l">vs ${esc(r.brand)}</div><div class="v">${spct(row.gap)}</div></div></div>
+      <h4>Monthly units sold (current scope)</h4><div class="chart h280"><canvas id="cDetail"></canvas></div>
+      <h4>Top consultants — ${mLabel(M)}</h4>
+      ${topC.length ? `<table><thead><tr><th>Consultant</th><th>Store</th><th class="num">Units</th><th class="num">Net sales</th></tr></thead><tbody>${topC.map(t => `<tr><td>${esc(consById[t.cid].consultant_name)}</td><td>${esc(consById[t.cid].store_name)}</td><td class="num">${t.units}</td><td class="num">${tlc(t.rev)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No sales of this model in this month and scope.</div>'}`;
+    if (HAS_CHART) mk('cDetail', {
+      type: 'bar',
+      data: { labels: MONTHS.map(m => mShort(m) + (m === TODAY_MONTH ? '*' : '')), datasets: [{ label: 'Units', data: units, backgroundColor: MONTHS.map(m => m === M ? C.s1 : '#86b6ef'), ...barBase, maxBarThickness: 18 }] },
+      options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: (x) => ` Units: ${x.raw}` } } },
+        scales: { x: { grid: { display: false }, border: { color: C.axis }, ticks: { maxRotation: 0, autoSkip: true } }, y: axisX({ beginAtZero: true, ticks: { precision: 0, maxTicksLimit: 5 } }) } }
+    });
+  }
+  if (!HAS_CHART) noChart('cDetail');
+}
+
+/* =====================================================================
+   PAGE 5 — Data
+   ===================================================================== */
+const TABLES = [
+  { key: 'sales', file: 'arcelik_sales.csv', desc: 'One row per sale line (item). Bundle items share a bundle_id and transaction_id.' },
+  { key: 'products', file: 'arcelik_products.csv', desc: 'Arçelik models with specs and current list price (TL).' },
+  { key: 'targets', file: 'arcelik_targets.csv', desc: 'Monthly net-sales target per consultant (TL, full month).' },
+  { key: 'competitors', file: 'arcelik_competitors.csv', desc: 'One rival model (Bosch, Samsung, LG or Vestel) per Arçelik model.' },
+  { key: 'consultants', file: 'arcelik_consultants.csv', desc: 'Sales consultants, their store / city, start and end month (lookup table).' },
+  { key: 'stores', file: 'arcelik_stores.csv', desc: 'Stores with their segment (new column from the clustering model).' },
+  { key: 'predictions', file: 'arcelik_predictions.csv', desc: 'Early-warning model output per consultant-month (test months + live month): risk, model_flag, rule_flag, outcome.' },
+  { key: 'store_segments', file: 'arcelik_store_segments.csv', desc: 'Clustering inputs per store (last 12 months) and the segment each store got.' }
+];
+function toCSV(rows, cols) {
+  const q = (v) => { if (v == null) return ''; const s = String(v); return /[",\r\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  return [cols.join(','), ...rows.map(r => cols.map(c => q(r[c])).join(','))].join('\r\n');
+}
+function downloadCSV(name, text) {
+  const blob = new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8' });
+  if (window.navigator.msSaveOrOpenBlob) { window.navigator.msSaveOrOpenBlob(blob, name); return; }
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
+}
+let dataRendered = false;
+function renderData() {
+  if (dataRendered) return; dataRendered = true;
+  $('#dataCards').innerHTML = TABLES.map(t => {
+    const rows = D[t.key], cols = D.meta.columns[t.key];
+    return `<div class="card data-card"><div class="card-h"><div><h3>${t.key}</h3><div class="muted" style="font-size:12px">${esc(t.desc)} · ${nf0.format(rows.length)} rows × ${cols.length} columns</div></div>
+      <button class="btn primary" data-dl="${t.key}" type="button">⤓ Download CSV</button></div>
+      <div class="preview"><table><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.slice(0, 15).map(r => `<tr>${cols.map(c => `<td>${esc(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
+  }).join('');
+}
+$('#dataCards').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-dl]'); if (!b) return;
+  const t = TABLES.find(x => x.key === b.dataset.dl);
+  downloadCSV(t.file, toCSV(D[t.key], D.meta.columns[t.key]));
+});
+
+
+/* =====================================================================
+   PAGE — Store Segments (unsupervised model)
+   ===================================================================== */
+const segColor = (name) => SEGCOL[SEGD.segments.findIndex(s => s.name === name) % SEGCOL.length];
+function renderSegments() {
+  const segs = SEGD.segments, storeName = Object.fromEntries(D.stores.map(s => [s.store_id, s.store_name]));
+  $('#segCards').innerHTML = segs.map((s, i) => {
+    const rate = s.bundle.startsWith('Kitchen') ? s.ks_rate : s.wd_rate, co = s.bundle.startsWith('Kitchen') ? SEGD.co_ks : SEGD.co_wd;
+    return `<div class="seg-card" style="border-top-color:${SEGCOL[i]}">
+      <h3>${esc(s.name)}</h3><div class="muted" style="font-size:12px">${s.n_stores} stores · ${s.stores.map(x => esc(storeName[x])).join(', ')}</div>
+      <div class="big">${tlc(s.revenue)}</div><div class="muted" style="font-size:12px;margin-bottom:6px">net sales, last 12 months · ${pct(s.revenue_share)} of total · ${tlc(s.rev_per_store)} per store</div>
+      <div class="row"><span>Avg basket</span><b>${tl(s.avg_basket)}</b></div>
+      <div class="row"><span>Pace (transactions / consultant-day)</span><b>${s.pace.toFixed(2)}</b></div>
+      <div class="row"><span>Premium share of sales</span><b>${pct(s.premium_share)}</b></div>
+      <div class="row"><span>Bundle to push</span><b>${esc(s.bundle)}</b></div>
+      <div class="row"><span>Its take-up now vs all stores</span><b>${pct(rate, 1)} vs ${pct(co, 1)}</b></div>
+      <div class="act"><b>Action:</b> ${esc(s.action)}<div class="muted" style="margin-top:4px">+2 pp take-up ≈ <b>${tlc(s.upside_2pp)}</b> extra net sales a year.</div></div></div>`;
+  }).join('');
+  if (!HAS_CHART) { ['cSegScatter', 'cSegMix', 'cElbow', 'cSil'].forEach(noChart); }
+  else {
+    mk('cSegScatter', { type: 'scatter',
+      data: { datasets: segs.map((s, i) => ({ label: s.name, backgroundColor: SEGCOL[i], pointRadius: 7, pointHoverRadius: 9,
+        data: SEGD.stores.filter(r => r.segment === s.name).map(r => ({ x: r.avg_basket, y: r.pace_tx_per_day, id: r.store_id })) })) },
+      options: { plugins: { legend: { position: 'top', align: 'end' }, tooltip: { callbacks: { label: (c) => ` ${storeName[c.raw.id]} · basket ${tl(c.raw.x)} · pace ${c.raw.y.toFixed(2)}` } } },
+        scales: { x: axisX({ title: { display: true, text: 'Average basket (₺)' }, ticks: { callback: v => tlc(v) } }), y: axisX({ title: { display: true, text: 'Transactions per consultant-day' } }) } } });
+    const cats = Object.keys(segs[0].mix), CATCOL = ['#2a78d6', '#86b6ef', '#eb6834', '#f4a37f', '#1baf7a', '#8fd6b9', '#8a5cd1'];
+    const nice = (k) => k.replace(/_/g, ' ').replace(/\b\w/g, m => m.toUpperCase());
+    mk('cSegMix', { type: 'bar',
+      data: { labels: segs.map(s => s.name), datasets: cats.map((k, j) => ({ label: nice(k), data: segs.map(s => +(s.mix[k] * 100).toFixed(1)), backgroundColor: CATCOL[j % CATCOL.length], maxBarThickness: 34 })) },
+      options: { indexAxis: 'y', plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: (c) => ` ${c.dataset.label}: ${c.raw}%` } } },
+        scales: { x: axisX({ stacked: true, max: 100, ticks: { callback: v => v + '%' } }), y: { stacked: true, grid: { display: false }, ticks: { color: C.ink2 } } } } });
+    const ks = SEGD.k_range, kc = SEGD.k;
+    mk('cElbow', { type: 'line', data: { labels: ks, datasets: [{ label: 'Inertia (within-segment spread)', data: SEGD.inertia, borderColor: C.s1, backgroundColor: ks.map(k => k === kc ? C.crit : C.s1), pointRadius: ks.map(k => k === kc ? 7 : 4), borderWidth: 2 }] },
+      options: { plugins: { legend: { display: false }, title: { display: true, text: 'Elbow: inertia by k', color: C.ink2 } }, scales: { x: { title: { display: true, text: 'number of segments k' }, grid: { display: false } }, y: axisX({ beginAtZero: true }) } } });
+    mk('cSil', { type: 'bar', data: { labels: ks, datasets: [{ label: 'Silhouette', data: SEGD.silhouette, backgroundColor: ks.map(k => k === kc ? C.crit : '#86b6ef'), ...barBase, labelFmt: v => v.toFixed(2) }] },
+      options: { layout: { padding: { top: 16 } }, plugins: { legend: { display: false }, title: { display: true, text: 'Silhouette by k (higher = cleaner)', color: C.ink2 } }, scales: { x: { title: { display: true, text: 'number of segments k' }, grid: { display: false } }, y: axisX({ beginAtZero: true, max: 1 }) } } });
+  }
+  const si = SEGD.k_range.indexOf(SEGD.k);
+  $('#kNote').innerHTML = `k = <b>${SEGD.k}</b>: the elbow flattens after ${SEGD.k} (inertia ${SEGD.inertia[si - 1]} → ${SEGD.inertia[si]} → ${SEGD.inertia[si + 1]}) and the silhouette peaks at ${SEGD.silhouette[si].toFixed(2)}. Business sense: ${SEGD.k} profiles each map to one clear bundle action; more segments split stores that would get the same action.`;
+  const rows = SEGD.stores.slice().sort((a, b) => a.segment.localeCompare(b.segment) || b.revenue_12m - a.revenue_12m);
+  $('#segTable').innerHTML = `<table><thead><tr><th>Store</th><th>Segment</th><th class="num">Net sales 12m</th><th class="num">Basket</th><th class="num">Pace</th><th class="num">W+D rate</th><th class="num">Kitchen rate</th><th class="num">Premium</th></tr></thead><tbody>${rows.map(r =>
+    `<tr><td>${esc(storeName[r.store_id])}</td><td><span class="chip na" style="border-left:4px solid ${segColor(r.segment)}">${esc(r.segment)}</span></td><td class="num">${tlc(r.revenue_12m)}</td><td class="num">${tl(r.avg_basket)}</td><td class="num">${r.pace_tx_per_day.toFixed(2)}</td><td class="num">${pct(r.wd_bundle_rate, 1)}</td><td class="num">${pct(r.ks_bundle_rate, 1)}</td><td class="num">${pct(r.premium_share)}</td></tr>`).join('')}</tbody></table>`;
+}
+
+/* =====================================================================
+   PAGE — Model (supervised early warning)
+   ===================================================================== */
+let errMode = 'fn';
+$('#errMode').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; errMode = b.dataset.v; $('#errMode').querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b)); renderModel(); });
+function renderModel() {
+  const R = ML.results, best = Math.min(...R.map(r => r.cost));
+  $('#testInfo').textContent = `Test = ${ML.split.test} (${ML.split.n_test} consultant-months, used once) · cost = ${ML.cost_fn} × missed + ${ML.cost_fp} × false alarm`;
+  const col = (k, l, f, better) => ({ k, l, f, better });
+  const cols = [col('flagged', 'Flagged', v => v), col('caught', 'Caught (weak months found)', v => v, 'max'), col('missed', 'Missed', v => v, 'min'),
+    col('false_alarms', 'False alarms', v => v, 'min'), col('recall', 'Recall', v => pct(v), 'max'), col('precision', 'Precision', v => pct(v), 'max'),
+    col('f1', 'F1', v => v.toFixed(2), 'max'), col('cost', 'Total cost', v => v, 'min')];
+  const bestOf = (c) => c.better === 'max' ? Math.max(...R.map(r => r[c.k])) : Math.min(...R.map(r => r[c.k]));
+  $('#resTable').innerHTML = `<table><thead><tr><th>Approach (all decide on day 15)</th>${cols.map(c => `<th class="num">${c.l}</th>`).join('')}</tr></thead><tbody>${R.map(r =>
+    `<tr><td><b>${esc(r.name)}</b></td>${cols.map(c => `<td class="num${c.better && r[c.k] === bestOf(c) ? ' win' : ''}">${c.f(r[c.k])}</td>`).join('')}</tr>`).join('')}</tbody></table>
+    <div class="muted" style="font-size:12px;margin-top:6px">Actually below 80% in the test months: <b>${R[0].caught + R[0].missed}</b> of ${ML.split.n_test}. Green = best in column. Model AUC on test: ${R[R.length - 1].auc}.</div>`;
+  if (HAS_CHART) {
+    const short = R.map(r => r.name.startsWith('Model') ? 'Model' : r.name.startsWith('Phase') ? 'Phase-1 rule' : 'Last month <80%');
+    mk('cRes', { type: 'bar', data: { labels: short, datasets: [
+      { label: 'Caught', data: R.map(r => r.caught), backgroundColor: C.good, ...barBase },
+      { label: 'Missed', data: R.map(r => r.missed), backgroundColor: C.crit, ...barBase },
+      { label: 'False alarms', data: R.map(r => r.false_alarms), backgroundColor: C.warn, ...barBase }] },
+      options: { plugins: { legend: { position: 'top', align: 'end' } }, scales: { x: { grid: { display: false } }, y: axisX({ beginAtZero: true }) } } });
+    const t = ML.curve.t, cst = ML.curve.cost, i5 = t.indexOf(0.5);
+    mk('cCurve', { type: 'line', data: { labels: t.map(v => v.toFixed(2)), datasets: [{ label: 'Validation cost', data: cst, borderColor: C.s1, borderWidth: 2,
+      pointRadius: t.map(v => v === ML.threshold || v === 0.5 ? 6 : 0), pointBackgroundColor: t.map(v => v === ML.threshold ? C.crit : C.ink2), tension: 0.1 }] },
+      options: { plugins: { legend: { display: false }, tooltip: { callbacks: { title: (it) => 'Threshold ' + it[0].label, label: (c) => ` Cost: ${c.raw}` } } },
+        scales: { x: { title: { display: true, text: 'risk threshold' }, grid: { display: false }, ticks: { maxTicksLimit: 10 } }, y: axisX({ beginAtZero: true, title: { display: true, text: 'cost on validation months' } }) } } });
+    $('#curveNote').innerHTML = `Missing a weak month costs <b>${ML.cost_fn}×</b> an unnecessary coaching talk (lost sales vs a manager's hour), so the threshold is set where total cost is lowest on the <b>validation</b> months (${ML.split.val}): <b style="color:${C.crit}">${ML.threshold.toFixed(2)}</b>, cost ${Math.min(...cst)} — at 0.5 it would be ${cst[i5]}.`;
+    const drv = (ML.coef && ML.coef.length ? ML.coef.map(d => ({ label: d.label, v: d.coef })) : ML.importance.map(d => ({ label: d.label, v: d.imp })))
+      .sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
+    $('#drvWrap').style.height = (drv.length * 26 + 50) + 'px';
+    mk('cDrv', { type: 'bar', data: { labels: drv.map(d => d.label), datasets: [{ label: 'Effect on risk', data: drv.map(d => d.v), backgroundColor: drv.map(d => d.v > 0 ? C.crit : C.s1), ...barBase, maxBarThickness: 16, labelFmt: v => (v > 0 ? '+' : '') + v.toFixed(2) }] },
+      options: { indexAxis: 'y', layout: { padding: { right: 44, left: 4 } }, plugins: { legend: { display: false } }, scales: { x: axisX({}), y: { grid: { display: false }, ticks: { color: C.ink2 } } } } });
+  } else ['cRes', 'cCurve', 'cDrv'].forEach(noChart);
+  $('#drvNote').innerHTML = ML.coef && ML.coef.length ? `${esc(ML.best)} coefficients on standardised features: <span style="color:${C.crit}">red raises</span> the risk, <span style="color:${C.s1}">blue lowers</span> it. Pace on day 15 and the projected month-end (which adds the roster's absent days and last year's 2nd-half strength) dominate.` : 'Permutation importance on the test months.';
+  $('#method').innerHTML = `<ul>
+    <li><b>Target:</b> 1 if the consultant finishes the month below 80% of target, else 0. One row per consultant-month.</li>
+    <li><b>Data cut-off:</b> only what is known at the end of day 15 (sales days 1–15, the staff roster, earlier months).</li>
+    <li><b>Time split, no shuffling:</b> train ${ML.split.train} (${ML.split.n_train}), validation ${ML.split.val} (${ML.split.n_val}) to pick the model and threshold, test ${ML.split.test} (${ML.split.n_test}) used once at the end.</li>
+    <li><b>Models tried:</b> ${ML.val.filter(v => v.auc != null).map(v => `${esc(v.model)} (val. AUC ${v.auc}, cost ${v.cost})`).join(', ')} vs rule cost ${ML.val.find(v => v.auc == null).cost}. Chosen: <b>${esc(ML.best)}</b>.</li>
+    <li><b>Features:</b> ${ML.features.map(f => esc(f.label)).join(' · ')}.</li>
+    <li><b>Dropped (known only after the outcome):</b> ${ML.dropped.map(esc).join(', ')}.</li>
+    <li><b>Live:</b> refit on all finished months, scored for ${mLabel(ML.live_month)} on day 15.</li></ul>`;
+  $('#byMonth').innerHTML = `<table><thead><tr><th>Month</th><th class="num">Actually &lt;80%</th><th class="num">Rule caught</th><th class="num">Model caught</th><th class="num">Rule false al.</th><th class="num">Model false al.</th></tr></thead><tbody>${ML.by_month.map(m =>
+    `<tr><td>${mLabel(m.month)}</td><td class="num">${m.actual} / ${m.n}</td><td class="num">${m.rule_caught}</td><td class="num">${m.model_caught}</td><td class="num">${m.rule_fa}</td><td class="num">${m.model_fa}</td></tr>`).join('')}</tbody></table>`;
+  const test = D.predictions.filter(p => p.set === 'test');
+  const rowsE = errMode === 'fn' ? test.filter(p => p.below80 === 1 && p.model_flag === 0)
+    : errMode === 'fp' ? test.filter(p => p.below80 === 0 && p.model_flag === 1) : test.filter(p => p.below80 === 1 && p.model_flag === 1 && p.rule_flag === 0);
+  $('#errNote').textContent = errMode === 'fn' ? 'Weak months the model did not flag: the first half looked fine and the drop came after day 15 — no day-15 model can see that.'
+    : errMode === 'fp' ? 'Flags that turned out fine: usually low first-half pace (often absent days) followed by a strong second half. The threshold accepts these on purpose because a miss costs 5× more.'
+    : 'Weak months the phase-1 rule missed (pace ≥ 80% on day 15) but the model flagged — mostly months whose second half is usually weak (Jul, Aug).';
+  rowsE.sort((a, b) => a.month.localeCompare(b.month) || b.risk - a.risk);
+  $('#errTable').innerHTML = rowsE.length ? `<table><thead><tr><th>Month</th><th>Consultant</th><th>Store</th><th class="num">Pace day 15</th><th class="num">Projected</th><th class="num">Risk</th><th class="num">Ended at</th><th>Why</th></tr></thead><tbody>${rowsE.map(p =>
+    `<tr><td>${mShort(p.month)}</td><td>${esc(consById[p.consultant_id].consultant_name)}</td><td>${esc(consById[p.consultant_id].store_name)}</td><td class="num">${pct(p.pace15)}</td><td class="num">${pct(p.projected_ach)}</td><td class="num">${pct(p.risk)}</td><td class="num">${chip(p.below80 ? 'red' : 'green', pct(p.ach_final))}</td><td style="white-space:normal;min-width:260px">${esc(p.explanation)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">None.</div>';
+}
+
+/* =====================================================================
+   Navigation
+   ===================================================================== */
+let page = 'today';
+const RENDER = { today: renderToday, best: renderBest, rival: renderRival, detail: renderDetail, segments: renderSegments, model: renderModel, data: renderData };
+function renderActive() { RENDER[page](); }
+$('#tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-page]'); if (!b) return;
+  page = b.dataset.page;
+  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('active', x === b));
+  document.querySelectorAll('.page').forEach(s => s.hidden = s.id !== 'page-' + page);
+  $('#filterBar').hidden = ['data', 'segments', 'model'].includes(page);
+  renderActive();
+  window.scrollTo(0, 0);
+});
+
+$('#subTitle').textContent = `ECON 449 · Use case 05 · Phase 3 · Dummy data (seed ${D.meta.seed}) · ${dLabel(D.meta.start)} – ${dLabel(TODAY)} · "Today" = ${dLabel(TODAY)}`;
+$('#footer').textContent = `${nf0.format(D.sales.length)} sale lines · ${D.products.length} models · ${D.consultants.length} consultants · ${D.stores.length} stores. All figures are synthetic. Phase 2: early-warning model (${ML.best}) and ${SEGD.k} store segments (k-means), trained in Python — see the notebook.`;
+if (!HAS_CHART) document.querySelector('main').insertAdjacentHTML('afterbegin', '<div class="alert"><span class="ic">⚠</span>Chart.js could not be loaded from the CDN (no internet?). Numbers, tables and CSV downloads still work; charts are hidden.</div>');
+buildFilters();
+renderActive();
+</script>
+<!-- ============ PHASE 3: AI COPILOT CHAT PANEL ============ -->
+<style>
+  #cpBtn { position: fixed; right: 22px; bottom: 22px; z-index: 50; background: #2a78d6; color: #fff; border: 0; border-radius: 26px; padding: 12px 18px; font: 600 14px/1 system-ui, sans-serif; box-shadow: 0 6px 18px rgba(0,0,0,.18); cursor: pointer; }
+  #cpBtn:hover { background: #1f63b5; }
+  #cpPanel { position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 100vw); z-index: 60; background: #fff; border-left: 1px solid #dfe3ea; box-shadow: -8px 0 24px rgba(0,0,0,.10); display: flex; flex-direction: column; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1f2733; }
+  #cpPanel[hidden], #cpPanel [hidden] { display: none !important; }
+  .cp-h { padding: 14px 16px 10px; border-bottom: 1px solid #e8ebf0; display: flex; justify-content: space-between; align-items: start; gap: 8px; }
+  .cp-h h2 { margin: 0; font-size: 16px; } .cp-h p { margin: 2px 0 0; font-size: 12px; color: #5d6878; }
+  .cp-x { border: 0; background: none; font-size: 22px; line-height: 1; cursor: pointer; color: #5d6878; }
+  #cpLog { flex: 1; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; background: #f7f9fc; }
+  .cp-m { max-width: 92%; padding: 9px 12px; border-radius: 12px; white-space: normal; word-wrap: break-word; }
+  .cp-u { align-self: flex-end; background: #2a78d6; color: #fff; border-bottom-right-radius: 4px; }
+  .cp-a { align-self: flex-start; background: #fff; border: 1px solid #e1e5ec; border-bottom-left-radius: 4px; }
+  .cp-a ul { margin: 4px 0; padding-left: 18px; } .cp-a p { margin: 0 0 6px; } .cp-a p:last-child { margin: 0; }
+  .cp-src { margin-top: 8px; border-top: 1px dashed #d9dee6; padding-top: 6px; font-size: 12px; color: #5d6878; }
+  .cp-src summary { cursor: pointer; color: #2a78d6; } .cp-src li { margin: 3px 0; } .cp-src code { background: #eef2f8; padding: 0 4px; border-radius: 4px; font-size: 11.5px; }
+  .cp-warn { color: #a5530b; }
+  .cp-err { align-self: stretch; background: #fdecec; border: 1px solid #f3c2c2; color: #8a1f1f; font-size: 13px; }
+  .cp-sug { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 16px 0; }
+  .cp-sug button { border: 1px solid #cfd8e6; background: #fff; border-radius: 14px; padding: 5px 10px; font-size: 12px; cursor: pointer; color: #1f2733; text-align: left; }
+  .cp-sug button:hover { border-color: #2a78d6; color: #2a78d6; }
+  .cp-in { display: flex; gap: 8px; padding: 10px 16px 14px; border-top: 1px solid #e8ebf0; }
+  .cp-in textarea { flex: 1; resize: none; border: 1px solid #cfd8e6; border-radius: 10px; padding: 8px 10px; font: inherit; min-height: 40px; max-height: 120px; }
+  .cp-in button { border: 0; background: #2a78d6; color: #fff; border-radius: 10px; padding: 0 16px; font-weight: 600; cursor: pointer; }
+  .cp-in button:disabled { background: #9fb8d8; cursor: default; }
+  .cp-code { padding: 10px 16px; background: #fff8e8; border-bottom: 1px solid #f1e2bd; font-size: 13px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .cp-code input { border: 1px solid #d9c690; border-radius: 6px; padding: 5px 8px; font: inherit; width: 150px; }
+  .cp-code button { border: 0; background: #b07a12; color: #fff; border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+  .cp-dots::after { content: '…'; animation: cpd 1s steps(3) infinite; } @keyframes cpd { 0% { content: '.'; } 33% { content: '..'; } 66% { content: '...'; } }
+</style>
+<button id="cpBtn" type="button" aria-controls="cpPanel">💬 Ask the copilot</button>
+<aside id="cpPanel" hidden aria-label="Sales copilot chat">
+  <div class="cp-h"><div><h2>Sales copilot</h2><p>Ask in plain English or Turkish. Every number comes from the dashboard's data and models — see "Data used" under each answer.</p></div><button class="cp-x" id="cpClose" aria-label="Close">×</button></div>
+  <div class="cp-code" id="cpCode" hidden><span>Access code:</span><input id="cpCodeIn" type="password" autocomplete="off"><button id="cpCodeBtn" type="button">Save</button></div>
+  <div id="cpLog"></div>
+  <div class="cp-sug" id="cpSug"></div>
+  <div class="cp-in"><textarea id="cpQ" rows="1" placeholder="Ask about targets, stores, models…"></textarea><button id="cpSend" type="button">Send</button></div>
+</aside>
+<script>
+(function () {
+  const $ = (s) => document.querySelector(s);
+  const SUGGEST = ['Which salespeople are on track to finish below 80% of target this month?', 'Why is Ankara Kızılay flagged, and which bundle should it push?',
+    "How is İstanbul Kadıköy's pace this month compared with its store profile?", 'What if Ayşe Polat had a 90% pace on day 15?'];
+  const TOOL_LABEL = { list_consultants_at_risk: 'At-risk list (model + rule)', get_consultant: 'Consultant look-up', get_store: 'Store look-up', compare_store_pace: 'Store pace vs profile',
+    list_stores: 'Store ranking', get_segments: 'Store segments', predict_what_if: 'Model run (what-if)', get_model_info: 'Model performance', top_products: 'Best sellers',
+    compare_with_rival: 'Rival comparison', get_sales_history: 'Sales history' };
+  const history = []; let busy = false;
+  const getCode = () => { try { return sessionStorage.getItem('cpCode') || ''; } catch (e) { return ''; } };
+  const setCode = (v) => { try { sessionStorage.setItem('cpCode', v); } catch (e) {} };
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function md(t) {                                   // tiny markdown: **bold**, bullet lists, paragraphs
+    const lines = esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').split('\n'); let out = '', inList = false;
+    lines.forEach(l => { const m = l.match(/^\s*[-*•]\s+(.*)/) || l.match(/^\s*\d+[.)]\s+(.*)/);
+      if (m) { if (!inList) { out += '<ul>'; inList = true; } out += `<li>${m[1]}</li>`; }
+      else { if (inList) { out += '</ul>'; inList = false; } if (l.trim()) out += `<p>${l}</p>`; } });
+    return out + (inList ? '</ul>' : '');
+  }
+  function add(cls, html) { const d = document.createElement('div'); d.className = 'cp-m ' + cls; d.innerHTML = html; $('#cpLog').appendChild(d); $('#cpLog').scrollTop = 1e9; return d; }
+  function sources(trace) {
+    if (!trace || !trace.length) return `<div class="cp-src cp-warn">No data tool was called for this answer — it does not contain numbers from the dashboard.</div>`;
+    const items = trace.map(t => { const a = Object.entries(t.args || {}).map(([k, v]) => `${k}: ${v}`).join(', ');
+      return `<li><b>${esc(TOOL_LABEL[t.tool] || t.tool)}</b> <code>${esc(t.tool)}(${esc(a)})</code>${t.rows != null ? ` → ${t.rows} rows` : ''}${t.error ? ` → <span class="cp-warn">${esc(t.error)}</span>` : ''}${t.source ? `<br><span>${esc(t.source)}</span>` : ''}</li>`; }).join('');
+    return `<details class="cp-src"><summary>Data used (${trace.length} tool call${trace.length > 1 ? 's' : ''})</summary><ul>${items}</ul></details>`;
+  }
+  async function ask(q) {
+    if (busy || !q.trim()) return;
+    if (location.protocol === 'file:') { add('cp-err', 'The copilot needs the online version of the dashboard (the Vercel link), because the AI runs on the server. Open the link instead of the local file.'); return; }
+    busy = true; $('#cpSend').disabled = true; $('#cpSug').hidden = true;
+    add('cp-u', esc(q)); history.push({ role: 'user', text: q });
+    const wait = add('cp-a', '<span class="cp-dots">Checking the data</span>');
+    try {
+      const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: history.slice(-12), password: getCode() }) });
+      const out = await r.json().catch(() => ({ error: 'Bad response from server' }));
+      wait.remove();
+      if (r.status === 401) { history.pop(); $('#cpCode').hidden = false; add('cp-err', 'Please enter the access code above, then ask again.'); }
+      else if (!r.ok) { history.pop(); add('cp-err', esc(out.error || ('Error ' + r.status))); }
+      else { history.push({ role: 'assistant', text: out.answer }); add('cp-a', md(out.answer) + sources(out.trace)); }
+    } catch (e) { wait.remove(); history.pop(); add('cp-err', 'Could not reach the server: ' + esc(e.message)); }
+    busy = false; $('#cpSend').disabled = false; $('#cpQ').focus();
+  }
+  $('#cpSug').innerHTML = SUGGEST.map(s => `<button type="button">${esc(s)}</button>`).join('');
+  $('#cpSug').addEventListener('click', e => { const b = e.target.closest('button'); if (b) ask(b.textContent); });
+  $('#cpBtn').onclick = () => { $('#cpPanel').hidden = false; $('#cpBtn').hidden = true; if (!$('#cpLog').children.length) add('cp-a', md('Hi! I can answer questions about this month\'s targets, at-risk salespeople, stores and their segments, best sellers, rival prices and the early-warning model — always with numbers from the data. Data runs to **16 Nov 2026**.')); $('#cpQ').focus(); };
+  $('#cpClose').onclick = () => { $('#cpPanel').hidden = true; $('#cpBtn').hidden = false; };
+  $('#cpSend').onclick = () => { const q = $('#cpQ').value; $('#cpQ').value = ''; ask(q); };
+  $('#cpQ').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#cpSend').click(); } });
+  $('#cpCodeBtn').onclick = () => { setCode($('#cpCodeIn').value.trim()); $('#cpCode').hidden = true; add('cp-a', 'Access code saved for this browser tab.'); };
+})();
+</script>
+
+</body>
+</html>

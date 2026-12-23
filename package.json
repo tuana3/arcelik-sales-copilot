@@ -1,0 +1,7 @@
+{
+  "name": "arcelik-sales-copilot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ECON 449 · Arçelik use case 05 · phase 3: AI agent on the dealer-store sales dashboard",
+  "engines": { "node": ">=18" }
+}

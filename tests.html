@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Copilot tests · Arçelik use case 05</title>
+<style>
+ body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1f2733;margin:0;background:#f7f9fc}
+ header{background:#1f2733;color:#fff;padding:16px 24px} header h1{margin:0;font-size:18px} header p{margin:4px 0 0;color:#c9d1dc;font-size:13px}
+ main{padding:18px 24px;max-width:1300px} .bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+ input{border:1px solid #cfd8e6;border-radius:6px;padding:7px 9px;font:inherit} button{border:0;background:#2a78d6;color:#fff;border-radius:6px;padding:8px 14px;font-weight:600;cursor:pointer}
+ button.sec{background:#fff;color:#2a78d6;border:1px solid #2a78d6} button:disabled{background:#9fb8d8}
+ #score{font-size:18px;font-weight:700;margin-left:auto}
+ table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e1e5ec} th,td{border-bottom:1px solid #e8ebf0;padding:8px;vertical-align:top;text-align:left;font-size:13px}
+ th{background:#eef2f8;font-size:12px;text-transform:uppercase;color:#5d6878} td.ans{white-space:pre-wrap;max-width:420px} .tools{font-size:12px;color:#5d6878}
+ .ok{background:#e5f5e5;color:#13651f;font-weight:700} .bad{background:#fdecec;color:#8a1f1f;font-weight:700} .run{background:#fff8e8}
+ select{font:inherit;padding:3px}
+</style></head><body>
+<header><h1>Copilot test run — 10 questions with expected answers</h1><p>Each question is sent to the live agent (/api/chat). Auto-check: the right tool was called and the key names/numbers appear (or, for the out-of-data question, the agent refuses). You can override any verdict by hand.</p></header>
+<main>
+ <div class="bar"><label>Access code <input id="code" type="password"></label><button id="runAll">Run all 10</button><button class="sec" id="csv">Download results (CSV)</button><span id="score"></span></div>
+ <table><thead><tr><th>#</th><th>Question</th><th>Expected answer</th><th>Agent's answer</th><th>Tools called</th><th>Auto</th><th>Final</th></tr></thead><tbody id="rows"></tbody></table>
+</main>
+<script>
+const $=s=>document.querySelector(s); let TESTS=[], RES={};
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const REFUSE=/outside|not (in|part of|available|included|covered)|n't have|do not have|does not (have|contain|include)|no (data|information|cost|profit)|cannot (answer|find|provide)|can't (answer|provide)|veri(m|lerim)?(de|ler)? (yok|bulunmuyor)|kapsam/i;
+function grade(t,r){ if(r.error) return false; const a=r.answer||'', tools=(r.trace||[]).map(x=>x.tool);
+  if(t.refuse) return REFUSE.test(a);
+  const toolOk=!t.tool||tools.includes(t.tool); const allOk=t.all.every(k=>a.includes(k)); const anyOk=!t.any.length||t.any.some(k=>a.includes(k)); return toolOk&&allOk&&anyOk; }
+function render(){ $('#rows').innerHTML=TESTS.map(t=>{const r=RES[t.id]; const auto=r&&r.done?grade(t,r):null; const fin=r&&r.final!=null?r.final:auto;
+  return `<tr><td>${t.id}</td><td>${esc(t.q)}</td><td>${esc(t.expected)}</td><td class="ans ${r&&r.running?'run':''}">${r?(r.running?'Running…':esc(r.error?('ERROR: '+r.error):r.answer)):'<button class="sec" data-run="'+t.id+'">Run</button>'}</td>
+  <td class="tools">${r&&r.trace?r.trace.map(x=>esc(x.tool)).join('<br>')||'(none)':''}</td><td class="${auto==null?'':auto?'ok':'bad'}">${auto==null?'':auto?'PASS':'FAIL'}</td>
+  <td>${r&&r.done?`<select data-fin="${t.id}"><option value="">${auto?'PASS':'FAIL'} (auto)</option><option value="1" ${r.final===true?'selected':''}>PASS</option><option value="0" ${r.final===false?'selected':''}>FAIL</option></select>`:''}</td></tr>`;}).join('');
+  const done=TESTS.filter(t=>RES[t.id]&&RES[t.id].done); const pass=done.filter(t=>{const r=RES[t.id];return r.final!=null?r.final:grade(t,r);}).length;
+  $('#score').textContent=done.length?`Score: ${pass} / ${done.length} correct`:''; }
+async function run(t){ RES[t.id]={running:true}; render();
+  try{ const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:[{role:'user',text:t.q}],password:$('#code').value})});
+    const o=await r.json(); RES[t.id]=r.ok?{done:true,answer:o.answer,trace:o.trace,model:o.model}:{done:true,error:o.error||r.status}; }
+  catch(e){ RES[t.id]={done:true,error:e.message}; } render(); }
+$('#rows').addEventListener('click',e=>{const b=e.target.closest('[data-run]'); if(b) run(TESTS.find(t=>t.id==b.dataset.run));});
+$('#rows').addEventListener('change',e=>{const s=e.target.closest('[data-fin]'); if(s){RES[s.dataset.fin].final=s.value===''?null:s.value==='1'; render();}});
+$('#runAll').onclick=async()=>{ $('#runAll').disabled=true; for(const t of TESTS){ await run(t); await new Promise(r=>setTimeout(r,4000)); } $('#runAll').disabled=false; };
+$('#csv').onclick=()=>{ const q=s=>'"'+String(s??'').replace(/"/g,'""')+'"';
+  const lines=[['id','question','expected','actual','tools_called','auto','final','model'].join(',')].concat(TESTS.map(t=>{const r=RES[t.id]||{}; const auto=r.done?grade(t,r):''; const fin=r.final!=null?r.final:auto;
+    return [t.id,q(t.q),q(t.expected),q(r.error?'ERROR: '+r.error:r.answer),q((r.trace||[]).map(x=>x.tool).join(' + ')),auto===''?'':auto?'PASS':'FAIL',fin===''?'':fin?'PASS':'FAIL',q(r.model)].join(',');}));
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(['\ufeff'+lines.join('\n')],{type:'text/csv'})); a.download='copilot_test_results.csv'; a.click(); };
+fetch('tests.json').then(r=>r.json()).then(t=>{TESTS=t; render();});
+</script></body></html>
